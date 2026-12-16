@@ -15,6 +15,7 @@ from synthetic import build, canonical, digest
 
 BATCH = 4
 SOURCE = Path(__file__).resolve().parent
+CHECKOUT = next((p for p in SOURCE.parents if (p / ".git").exists()), SOURCE)
 MODULES = ("run.py", "audit.py", "ollama_client.py", "predictor.py", "synthetic.py")
 
 
@@ -69,8 +70,9 @@ def score_checkpoint(path, cases):
 
 
 def run_checkpoint(out, cases, resume):
-    if SOURCE in (out, *out.parents):
-        raise ValueError("Use a dedicated output directory outside the experiment source")
+    out = out.resolve()
+    if CHECKOUT in (out, *out.parents):
+        raise ValueError("Use a dedicated output directory outside the repository checkout")
     path = out / "batches.sqlite3"
     if resume:
         if not out.is_dir() or not path.is_file() or any(p.is_symlink() for p in out.iterdir()):

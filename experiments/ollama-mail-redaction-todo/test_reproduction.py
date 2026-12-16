@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from audit import Audit, score
-from run import BATCH, identity, run_checkpoint, score_checkpoint
+from run import BATCH, CHECKOUT, identity, run_checkpoint, score_checkpoint
 from synthetic import build, canonical, digest
 
 # Input/output golden values for generator identity only, not inference artifacts.
@@ -80,6 +80,12 @@ class ReproductionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 score_checkpoint(path, self.cases)
 
+
+    def test_rejects_output_under_repository_checkout(self):
+        path = CHECKOUT / "test-reserved-output-never-created"
+        with self.assertRaisesRegex(ValueError, "outside the repository checkout"):
+            run_checkpoint(path, self.cases, False)
+        self.assertFalse(path.exists())
 
     def test_run_resumes_only_incomplete_batches(self):
         cases = dict(list(self.cases.items())[:2*BATCH])
