@@ -96,3 +96,28 @@ def test_fixed_raw_subset_is_stratified_and_reproducible(monkeypatch):
         for c in one
     )
     assert any(s.role is Role.PUBLIC for c in one for s in c.gold)
+
+
+def test_provider_errors_are_private_and_do_not_abort_the_remaining_cases():
+    case = example()
+    candidates = iter([None, case.gold, case.gold])
+    tasks = iter([None, case.todo])
+
+    def propose(raw):
+        outcome = next(candidates)
+        if outcome is None:
+            raise RuntimeError("private candidate diagnostic " + raw)
+        return outcome
+
+    def todo(redacted):
+        outcome = next(tasks)
+        if outcome is None:
+            raise RuntimeError("private ToDo diagnostic " + redacted)
+        return outcome
+
+    report = evaluate([case, case, case], propose, todo)
+    assert report["documents"]["candidate_unavailable"] == 1
+    assert report["documents"]["held"] == 1
+    assert report["todo"]["unavailable"] == 1
+    assert report["documents"]["joint_exact"] == 1
+    assert "8:20" not in str(report) and "diagnostic" not in str(report)

@@ -124,14 +124,21 @@ def evaluate(
         counts["documents"] += 1
         expected = _validated(case.gold, len(case.text))
         try:
-            actual = _validated(propose(case.text), len(case.text))
+            proposed = propose(case.text)
+        except Exception:
+            # A backend diagnostic can contain its input; never propagate it.
+            counts.update(held=1, candidate_unavailable=1)
+            _count_candidate_stages(candidates, expected, [])
+            continue
+        try:
+            actual = _validated(proposed, len(case.text))
         except (TypeError, ValueError):
-            counts["held"] += 1
+            counts.update(held=1, candidate_invalid=1)
             _count_candidate_stages(candidates, expected, [])
             continue
         _count_candidate_stages(candidates, expected, actual)
         if any(c.role is Role.UNKNOWN for c in actual):
-            counts["held"] += 1
+            counts.update(held=1, candidate_unknown=1)
             continue
         spans = [Span(c.start, c.end, c.kind) for c in actual if c.kind is not None]
         redacted, _, private_entries = redact(case.text, spans)
@@ -141,8 +148,14 @@ def evaluate(
         if leak:
             continue
         todo["attempted"] += 1
-        task = extract_todo(redacted)
+        try:
+            task = extract_todo(redacted)
+        except Exception:
+            # Same rule at the redacted-text boundary: fixed counters only.
+            todo["unavailable"] += 1
+            continue
         if not isinstance(task, Todo):
+            todo["unavailable"] += 1
             continue
         todo["available"] += 1
         state = case.todo.state == task.state
