@@ -1,0 +1,17 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+*.py[cod]
+*.sqlite*
+*.db*
+*.log
+*.json
+*.jsonl
+*.csv
+*.tsv
+*.zip
+*.gguf
+*.safetensors
+outputs/
+runs/
