@@ -82,7 +82,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -92,6 +92,9 @@ from yomotsusaka.span_proposer import DeterministicSpanProposer, SpanProposer
 
 logger = logging.getLogger(__name__)
 
+
+
+_Coordinate = TypeVar("_Coordinate")
 
 __all__ = [
     "SpanCoord",
@@ -503,6 +506,14 @@ def _load_all(corpus_dir: Path) -> tuple[_LoadedDocument, ...]:
 # ---------------------------------------------------------------------------
 
 
+def coordinate_difference(
+    expected: Iterable[_Coordinate], proposed: Iterable[_Coordinate]
+) -> tuple[set[_Coordinate], set[_Coordinate]]:
+    """Return missed and extra entries under exact coordinate equality."""
+    gold, actual = set(expected), set(proposed)
+    return gold - actual, actual - gold
+
+
 def _evaluate_one(
     document: _LoadedDocument,
     proposer: SpanProposer,
@@ -519,8 +530,7 @@ def _evaluate_one(
     proposed_spans = proposer.propose(document.raw_text)
     proposed_set: set[SpanCoord] = {SpanCoord.from_span(s) for s in proposed_spans}
 
-    false_negatives = expected_set - proposed_set
-    false_positives = proposed_set - expected_set
+    false_negatives, false_positives = coordinate_difference(expected_set, proposed_set)
 
     _, _, private_entries = redact(document.raw_text, proposed_spans)
     actual_keys: frozenset[str] = frozenset(e.key for e in private_entries)

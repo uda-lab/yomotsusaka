@@ -62,7 +62,7 @@ LABELS={'p':('一般公開の展示品番号＝','機材管理用の備品コー
 def canonical(x):
     return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
 
-def build():
+def build(*, include_roles=False):
     n,seed=COUNT,SEED
     rng=random.Random(seed)
     pick=rng.choice
@@ -114,10 +114,11 @@ def build():
                 elif value=='\n' and lines and lines[-1][0]=='text':
                     lines[-1]=(typ,lines[-1][1]+value)
                 else:lines.append((typ,value))
-        parts=[];secret=[];dates=[]
+        parts=[];secret=[];dates=[];roles={}
         for typ,surface in lines:
             ident='s'+str(len(parts)+1)
             parts.append([ident,surface])
+            if include_roles:roles[ident]=typ
             if typ in ('n','m','t','i','h'):secret.append(ident)
             if typ=='d':dates.append(ident)
         assert len(secret)==len(set(profile)&set('nmith'))
@@ -127,6 +128,7 @@ def build():
             assert any(t in dates and value==token for t,value in parts)
         assert all(s and s.strip() for _,s in parts)
         cases[ref]=dict(parts=parts,state=state,actions=target,private=secret,date=dates,group=k)
+        if include_roles:cases[ref]['roles']=roles
     assert Counter(c['group'] for c in cases.values())==Counter({g:n//16 for g in KINDS})
     assert len({canonical(x['parts']) for x in cases.values()})==n
     return cases
