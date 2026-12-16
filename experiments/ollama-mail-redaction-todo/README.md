@@ -35,7 +35,7 @@ Ollama を 127.0.0.1:11434 で待ち受けさせ、**リポジトリ外の未作
     python3 -B run.py run --output /path/to/new-run --resume
 
 新規の予測と実行の明細は指定先の SQLite に保存します。
-停止済み・完走済みの同じチェックポイントは、ネットワークに接続せず再採点できます。
+全256バッチが完了し、書き込みが終了したチェックポイントは、ネットワークに接続せず再採点できます。途中で停止した場合は --resume で続けてください。
 
     python3 -B run.py score --db /path/to/new-run/batches.sqlite3
 
