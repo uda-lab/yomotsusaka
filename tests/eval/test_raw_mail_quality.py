@@ -121,3 +121,11 @@ def test_provider_errors_are_private_and_do_not_abort_the_remaining_cases():
     assert report["todo"]["unavailable"] == 1
     assert report["documents"]["joint_exact"] == 1
     assert "8:20" not in str(report) and "diagnostic" not in str(report)
+
+
+def test_malformed_typed_todo_is_counted_without_interrupting_next_case():
+    case = example()
+    outcomes = iter([Todo("action", ("check", 1)), case.todo])
+    report = evaluate([case, case], lambda _: case.gold, lambda _: next(outcomes))
+    assert report["todo"]["unavailable"] == 1
+    assert report["documents"]["joint_exact"] == 1

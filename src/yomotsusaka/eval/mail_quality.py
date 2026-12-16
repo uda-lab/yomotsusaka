@@ -154,7 +154,12 @@ def evaluate(
             # Same rule at the redacted-text boundary: fixed counters only.
             todo["unavailable"] += 1
             continue
-        if not isinstance(task, Todo):
+        if (
+            not isinstance(task, Todo)
+            or not isinstance(task.state, str)
+            or not isinstance(task.actions, tuple)
+            or not all(isinstance(action, str) for action in task.actions)
+        ):
             todo["unavailable"] += 1
             continue
         todo["available"] += 1
