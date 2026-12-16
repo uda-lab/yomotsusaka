@@ -20,7 +20,7 @@ The four reason surfaces are:
 | `ResolverFailureReason`       | `yomotsusaka.boundary`                  | `resolve()` — locator resolution against a tenant vault.                          |
 | `RestorationFailureReason`    | `yomotsusaka.boundary`                  | `restoration_request()` — restoring raw private values for a committed artifact.  |
 | `ExecutionFailureReason`      | `yomotsusaka.execution_gateway`         | `execute_request()` — Chikaeshi private execution gateway dispatch.               |
-| `InferenceBackendReason`      | `yomotsusaka.inference_backend`         | RunPod/vLLM inference backend (stable wire literals; see §1 below).               |
+| `InferenceBackendReason`      | `yomotsusaka.inference_backend`         | RunPod/vLLM and opt-in local Ollama (stable reason identifiers).               |
 
 ## Sanitisation discipline
 
@@ -118,6 +118,11 @@ URLs, model identifiers, or remote stack traces).
 | `vllm_oom`           | `VLLMGenerationError`     | Response body or HTTP status indicated an out-of-memory marker from vLLM.                                            | Report `vllm_oom`. Agent reduces `max_tokens` or batch size for the next attempt; owner inspects Pod GPU memory if it persists.                            |
 | `vllm_http_error`    | `VLLMGenerationError`     | Non-200 HTTP response or malformed JSON body that does not match the auth, OOM, or rate-limit shapes above.          | Report `vllm_http_error`. Agent does NOT echo the response body or `httpx` exception text; owner inspects Pod-side logs.                                   |
 | `vllm_rate_limited`  | `VLLMGenerationError`     | HTTP 429 from vLLM.                                                                                                  | Report `vllm_rate_limited`. Agent back-off-retries with exponential wait; if it persists, owner inspects the Pod's concurrency configuration.              |
+
+| `ollama_unavailable` | `run_batch --engine ollama` | Loopback service cannot be reached or returns a non-200 status. | Restore the local service and retry held documents; never switch provider automatically. |
+| `ollama_timeout` | `run_batch --engine ollama` | Local model lookup or generation exceeded the timeout. | Check whether the local service is busy; retry only after it is ready. |
+| `ollama_model_mismatch` | `run_batch --engine ollama` | The selected tag is absent or has a different digest. | Verify the installed model before retrying; no document is sent with a mismatched tag. |
+| `ollama_invalid_response` | `run_batch --engine ollama` | Invalid envelope, truncated generation or missing assistant content. | Inspect only the safe category; keep the document held and do not paste the response. |
 
 ## OperationalCategory
 

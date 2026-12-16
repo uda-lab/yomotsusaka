@@ -31,6 +31,10 @@ InferenceBackendReason = Literal[
     "vllm_oom",
     "vllm_http_error",
     "vllm_rate_limited",
+    "ollama_unavailable",
+    "ollama_timeout",
+    "ollama_model_mismatch",
+    "ollama_invalid_response",
 ]
 """Stable wire identifiers for inference-backend failures.
 

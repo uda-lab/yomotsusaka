@@ -900,6 +900,27 @@ def process_document_request(
     return ProcessResponse(handle=_public_handle_for(handle.doc_id))
 
 
+def committed_manifest_for_index(vault_root: Path, doc_id: str) -> DocumentManifest | None:
+    """Read the safe projection only after validating both sides of the commit."""
+    try:
+        build_locator(
+            exposure_class="agent_redacted", artifact_kind="manifest", opaque_id=doc_id
+        )
+        manifest_path, dictionary_path = _vault_paths(vault_root, doc_id)
+        if any(p.is_symlink() or not p.is_file() for p in (manifest_path, dictionary_path)):
+            return None
+        manifest = DocumentManifest.model_validate_json(manifest_path.read_bytes())
+        values = json.loads(dictionary_path.read_bytes())
+        if manifest.doc_id != doc_id or not isinstance(values, list):
+            return None
+        keys = {(e.key, e.kind) for e in map(PrivateDictEntry.model_validate, values)}
+        if keys != {(e.redacted_key, e.kind) for e in manifest.entities}:
+            return None
+        return manifest
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def inspect_request(
     request: InspectRequest,
     *,
