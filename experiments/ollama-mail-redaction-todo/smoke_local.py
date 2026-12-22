@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from benchmark_raw import ROOT, dataset, identity, write
+from notice_cases import LAYOUTS, REQUESTS
 
 from yomotsusaka.boundary import (
     RestorationFailureReason,
@@ -26,7 +27,11 @@ from yomotsusaka.facade import LocalFacade
 from yomotsusaka.ollama_backend import OllamaBackend
 from yomotsusaka.schemas import EntityKind
 
-SAMPLES = {"dev": (0, 1, 2, 3, 5, 8), "transfer": tuple(range(16))}
+SAMPLES = {
+    "dev": (0, 1, 2, 3, 5, 8),
+    "transfer": tuple(range(16)),
+    "notices": tuple(i * len(REQUESTS) + i % len(REQUESTS) for i in range(len(LAYOUTS))),
+}
 
 
 def check(ok, category):
@@ -107,8 +112,11 @@ def run(output: Path, split: str):
         indexed = {json.loads(line)["doc_id"] for line in snapshot}
         check(indexed == set(committed), "unexpected indexed document")
         state["candidate_held"] = len(sample) - len(committed)
-        response = facade.search(SearchRequest(query="<"))
-        check(response.hits and not any(v in response.model_dump_json() for v in literals),
+        # All samples include a sentence stop, including messages with no masks.
+        query = SearchRequest(query="。", top_k=len(sample) + 1)
+        response = facade.search(query)
+        check(len(response.hits) == len(committed)
+              and not any(v in response.model_dump_json() for v in literals),
               "unsafe or missing search hits")
         denied = facade.request_restore(RestorationRequest(
             caller_label="synthetic-evaluation", reason="check public scope",
@@ -138,7 +146,7 @@ def run(output: Path, split: str):
         check(all(p.stat().st_mtime_ns == stamp for p, stamp in todos.items()), "duplicate ToDo")
         reopened = LocalFacade(vault)
         check(reopened.gateway.load(vault) == len(committed), "recovery count")
-        check(reopened.search(SearchRequest(query="<")).hits, "missing recovered hit")
+        check(len(reopened.search(query).hits) == len(committed), "missing recovered hit")
         state.update(second=second, rebuilt=True, pending_retried=True)
         write(manifest, state)
 
@@ -159,7 +167,7 @@ def run(output: Path, split: str):
             check(rejected["failed"] == len(committed) and not manifests.exists(), "recommit")
             clean = LocalFacade(vault)
             check(clean.gateway.load(vault) == 0, "stale snapshot")
-            check(not clean.search(SearchRequest(query="<")).hits, "stale search")
+            check(not clean.search(query).hits, "stale search")
         finally:
             saved.rename(manifests)
         final = invoke(empty, vault, literals, expected_rc=0)
@@ -167,7 +175,7 @@ def run(output: Path, split: str):
                   for key, stamp in committed.items()), "duplicate commit")
         restored = LocalFacade(vault)
         check(restored.gateway.load(vault) == len(committed), "final snapshot")
-        check(restored.search(SearchRequest(query="<")).hits, "final search")
+        check(len(restored.search(query).hits) == len(committed), "final search")
         state.update(rejected=rejected, stale_hits=0, final=final, status="complete")
         print(json.dumps({k: v for k, v in state.items() if k != "config"}))
     except BaseException:

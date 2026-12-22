@@ -12,6 +12,7 @@ from pathlib import Path
 
 from benchmark_raw import INPUTS, MeasuredBackend, collect, dataset, summarize
 from guard_controls import BASE, adjudicate, baseline, quotes, response
+from notice_cases import REQUESTS
 
 from yomotsusaka import local_mail
 from yomotsusaka.eval.mail_quality import Role, evaluate, private_only
@@ -56,6 +57,13 @@ def matches(proposal, expected):
     )
 
 
+def literal_leak(case, spans):
+    projection, _, _ = redact(case.text, spans)
+    return any(
+        case.text[c.start:c.end] in projection for c in case.gold if c.role is Role.PRIVATE
+    )
+
+
 def score(case, decision, backend):
     spans, reason = decision
     row = {}
@@ -85,10 +93,7 @@ def score(case, decision, backend):
             row["todo_seconds"] = round(time.monotonic() - started, 4)
 
     if spans is not None:
-        projection, _, _ = redact(case.text, spans)
-        row["literal_leak"] = any(
-            case.text[c.start:c.end] in projection for c in case.gold if c.role is Role.PRIVATE
-        )
+        row["literal_leak"] = literal_leak(case, spans)
     row["score"] = evaluate([case], propose, task)
     if row["score"]["todo"].get("unavailable") and "todo_reason" not in row:
         raise RuntimeError("unclassified ToDo failure")
@@ -176,6 +181,8 @@ def verify(case, row, reference):
         saved = row[arm]
         if adjudicate(guard, case.text, correct)[1] != row["correct_control"][arm]:
             raise ValueError("incorrect control")
+        if ("spans" in saved) == ("candidate_reason" in saved):
+            raise ValueError("ambiguous disposition")
         if proposal is None:
             if "candidate_reason" not in saved:
                 raise ValueError("missing quote coordinates")
@@ -185,6 +192,8 @@ def verify(case, row, reference):
             raise ValueError("incorrect disposition")
         if spans is not None and saved["spans"] != [[s.start, s.end, s.kind.value] for s in spans]:
             raise ValueError("incorrect spans")
+        if spans is not None and saved["literal_leak"] != literal_leak(case, spans):
+            raise ValueError("incorrect literal check")
     if row["group"] != GROUPS[tuple("candidate_reason" not in row[a] for a in ARMS)]:
         raise ValueError("incorrect comparison group")
 
@@ -207,12 +216,28 @@ def replay(output):
         if row["i"] != i or row["input_sha256"] != INPUTS[split]:
             raise ValueError("misaligned case")
         verify(cases[i], row, reference)
+        for arm in ARMS:
+            # Validate per-case counts before aggregating smaller, selected groups.
+            summarize([cases[i]], [row[arm]])
         rows.append(row)
     result = aggregate(cases, rows)
     recorded = json.loads((output / "summary.json").read_bytes())
     result["inference_seconds"] = round(result["candidate_seconds"] + result["todo_seconds"], 2)
     if result != recorded:
         raise ValueError("replay mismatch")
+    if split == "notices":
+        # Retain the six observations per layout, without treating them as
+        # independent replications of the layout itself.
+        result["layouts"] = []
+        for i in range(0, len(rows), len(REQUESTS)):
+            block = rows[i:i+len(REQUESTS)]
+            result["layouts"].append({
+                "first": i, "n": len(block), "groups": dict(Counter(r["group"] for r in block)),
+                "quote_exact": sum(r["quote_exact"] for r in block),
+                "joint": sum(r["candidate"]["score"]["documents"]["joint_exact"] for r in block),
+                "held": dict(Counter(r["candidate"]["candidate_reason"] for r in block
+                                     if "candidate_reason" in r["candidate"])),
+            })
     return result
 
 
@@ -227,7 +252,11 @@ if __name__ == "__main__":
     if args.replay:
         if args.resume:
             parser.error("cannot resume a replay")
-        print(json.dumps(replay(args.output)["groups"], indent=2))
+        result = replay(args.output)
+        report = result["groups"].copy()
+        if "layouts" in result:
+            report["layouts"] = result["layouts"]
+        print(json.dumps(report, indent=2))
     else:
         collect(args.output, args.split, MeasuredBackend(MUSE), partial(measure, reference=baseline()),
                 aggregate, {"command": "paired_guard.py", "reference": BASE}, resume=args.resume)

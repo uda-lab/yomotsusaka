@@ -23,7 +23,7 @@ def pair(monkeypatch):
 
 def private_case():
     label, code = "参加者番号 / ", "ART-" + str(101)
-    return Case(label + code, (
+    return Case(label + code + "。", (
         Candidate(len(label), len(label + code), Role.PRIVATE, EntityKind.ID_NUMBER),
     ), Todo("none", ()))
 
@@ -45,7 +45,7 @@ def test_both_arms_share_one_prompt_and_one_anonymized_task(pair):
     local_mail.LocalMailProposer(normal).propose(case.text)
     assert first == normal.generate.call_args
     assert "<ID_NUMBER_" in second.args[0]
-    assert case.text[case.gold[0].start:] not in second.args[0] + json.dumps(row)
+    assert case.text[case.gold[0].start:case.gold[0].end] not in second.args[0] + json.dumps(row)
     assert row["group"] == "common" and row["quote_exact"]
     assert row["candidate"] == row["reference"]
     pair.verify(case, row, local_mail)
@@ -123,3 +123,38 @@ def test_replay_offline_recomputes_groups_controls_positions_and_counts(
     path.write_text(json.dumps(row))
     with pytest.raises(ValueError, match="incorrect spans"):
         pair.replay(output)
+
+
+def test_search_readback_reopens_a_disposable_cli_run(pair, tmp_path, monkeypatch):
+    import readback_guard
+
+    from yomotsusaka.cli import run_batch
+
+    case = private_case()
+    backend = Mock()
+    backend.generate.side_effect = [pair.response(pair.quotes(case)), '{"state":"none","actions":[]}']
+    monkeypatch.setattr(run_batch, "OllamaBackend", lambda: backend)
+    cli, paired = tmp_path / "cli", tmp_path / "paired"
+    inbox = cli / "inbox"
+    inbox.mkdir(parents=True)
+    paired.mkdir()
+    (inbox / "case-000.txt").write_text(case.text)
+    assert run_batch.main([str(inbox), "--vault-root", str(cli / "vault"),
+                           "--engine", "ollama"]) == 0
+    config = dict(
+        split="dev", command="smoke_local.py", selection=[0], input_sha256=pair.INPUTS["dev"],
+        model=pair.asdict(pair.MUSE), options={}, limits={}, think=False, fallback=False,
+    )
+    state = dict(config=config, status="complete", first={"committed": 1})
+    for root in (cli, paired):
+        (root / "manifest.json").write_text(json.dumps(state))
+    (cli / "case-000.json").write_text(json.dumps(dict(i=0, committed=True)))
+    c = case.gold[0]
+    candidate = dict(spans=[[c.start, c.end, c.kind.value]], task=dict(state="none", actions=[]))
+    (paired / "case-000.json").write_text(json.dumps(dict(candidate=candidate)))
+    monkeypatch.setattr(readback_guard, "replay", lambda _: None)
+    monkeypatch.setattr(readback_guard, "dataset", lambda _: [case])
+    monkeypatch.setitem(readback_guard.SAMPLES, "dev", (0,))
+    report = readback_guard.readback(cli, paired)
+    assert report["hits"] == report["same_projection"] == report["same_task"] == 1
+    assert backend.generate.call_count == 2
