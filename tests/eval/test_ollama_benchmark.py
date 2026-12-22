@@ -1,0 +1,77 @@
+"""No Ollama service or model is used by these controls."""
+
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo
+from yomotsusaka.inference_backend import InferenceBackendError
+from yomotsusaka.schemas import EntityKind
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "experiments/ollama-mail-redaction-todo"))
+    import benchmark_raw
+    return benchmark_raw
+
+
+def test_held_out_input_is_distinct(bench):
+    dev, independent = bench.dataset("dev"), bench.dataset("independent")
+    assert len(dev) == 32 and len(independent) == 192
+    assert not {x.text for x in dev}.intersection(x.text for x in independent)
+
+
+def test_replay_distinguishes_hold_and_failure_and_hides_raw_values(bench):
+    case = Case("氏名：sample。", (Candidate(3, 9, Role.PRIVATE, EntityKind.PERSON),),
+                Todo("hold", ()))
+    answer = '{"decision":"redact","values":[{"kind":"PERSON","value":"sample"}]}'
+    backend = Mock()
+    backend.generate.side_effect = [
+        '{"decision":"hold","values":[]}',
+        answer, '{"state":"hold","actions":[]}',
+        answer, InferenceBackendError("private diagnostic", reason="ollama_timeout"),
+    ]
+    rows = [bench.predict(case, backend) for _ in range(3)]
+    assert "sample" not in json.dumps(rows)
+    assert "private diagnostic" not in json.dumps(rows)
+    assert "sample" not in backend.generate.call_args.args[0]
+    report = bench.summarize([case] * 3, rows)
+    assert report["candidate_reason"] == {"model_hold": 1}
+    assert report["todo_reason"] == {"model_hold": 1, "ollama_timeout": 1}
+    assert report["documents"]["joint_ready_exact"] == 0
+    assert report["documents"]["joint_exact"] == 1
+    rows[0]["score"]["documents"]["held"] = 0
+    with pytest.raises(ValueError, match="mismatch"):
+        bench.summarize([case] * 3, rows)
+
+
+def test_checkpoint_resume_refuses_changed_config_and_does_not_rerun(bench, tmp_path, monkeypatch):
+    cases = bench.dataset("dev")[:2]
+    output = tmp_path / "run"
+    model = Mock()
+    model.model = bench.MUSE
+    monkeypatch.setattr(bench, "OllamaBackend", lambda _: model)
+    monkeypatch.setattr(bench, "dataset", lambda _: cases)
+    monkeypatch.setattr(bench, "identity", lambda *_: {"test": True})
+    hold = '{"decision":"hold","values":[]}'
+    model.generate.side_effect = [hold, KeyboardInterrupt(), hold]
+    with pytest.raises(KeyboardInterrupt):
+        bench.run(output, "dev", "muse", resume=False)
+    manifest = output / "manifest.json"
+    assert json.loads(manifest.read_bytes())["status"] == "failed"
+    with monkeypatch.context() as scoped:
+        scoped.setattr(bench, "identity", lambda *_: {"test": False})
+        with pytest.raises(ValueError):
+            bench.run(output, "dev", "muse", resume=True)
+    bench.run(output, "dev", "muse", resume=True)
+    assert model.generate.call_count == 3
+    assert json.loads(manifest.read_bytes())["status"] == "complete"
+    assert len(list(output.glob("case-*.json"))) == 2
+    with pytest.raises(ValueError):
+        bench.run(output, "dev", "muse", resume=True)
+    with pytest.raises(ValueError):
+        bench.run(bench.ROOT / "not-allowed", "dev", "muse", resume=False)

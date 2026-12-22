@@ -78,20 +78,48 @@ Git 管理対象は実行コード、採点器、人工データ生成器、プ�
     uv run python -m yomotsusaka.cli.run_batch /path/to/synthetic-inbox \
       --vault-root /path/to/test-vault --engine ollama
 
-選択時だけ既存の localhost Ollama / Gemma 4 26B を使用します。モデル digest
+選択時だけ localhost の Ollama と取得済み Muse Glimmer 1.5 30B を使います。digest
 の一致を確認し、取得・自動切替・外部送信はしません。モデルが引用した箇所を
-入力本文で照合してから区間を作ります。不確実、存在しない文字列、同じ値の
-曖昧な複数候補、競合、空結果、通信失敗は保留し、公開投影を作りません。
+未分割本文で照合してから区間を作ります。同じ私的な値はすべての出現箇所を
+伏せ、日時と重なる部分は別集計します。構造化応答の `redact` は空配列を
+許しません。`clear` は空配列かつ明示的な公開連絡先・物品番号などの根拠を
+確認できた場合だけ受理します。残存する私的な欄・未確認トークン、部分引用、
+不明・矛盾・通信失敗・文脈予算超過は安全な理由コードで保留します。
+これらの検査は拒否専用です。見逃した個人情報を規則で補完しません。
+
 ToDo は伏字済み投影だけから抽出し、状態・行為コードに限定して扱います。
 完了した ToDo は投影のハッシュとともに vault の `todos/` に原子的に保存し、
 manifest・検索項目には加えません。保留・保存失敗分は次回、元の入力が
 なくても検証済みの投影だけから再試行します。`todo_ready` は今回の新規完了数、
 `todo_held` は今回未完了の件数です。全件が復旧対象から外れたときは既存の
-索引も空にします。モデル出力は実メールの
-品質や完全な伏字の保証ではなく、この入口は人工検証用です。
+索引も空にします。この入口は人工検証用です。実メールの品質や完全な伏字は保証しません。
 
 接続回復後は同じ入口で再試行できます。同じ相対ファイル名は同じ文書として
 扱うので、新しい入力は別名で置きます。完了済み文書は再コミットせず、既存
 manifest を使って索引を再構築します。保存途中の不完全な組を勝手に索引へ
 出さないため、既存データの不整合は担当者が確認してください。戻すときは
 決定論経路を明示選択し、保留文書を自動投入しません。
+
+
+## 未分割本文の実機比較
+
+依存関係の準備後、リポジトリのルートから、変更のないコミットと空き状態の
+Ollama で実行します。出力先は既存の親ディレクトリの下、リポジトリ外の
+新しいディレクトリです。各コマンドは直列で実行します。
+
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split dev --output /path/to/muse-dev
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model gemma --split dev --output /path/to/gemma-dev
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split independent --output /path/to/muse-independent
+
+Gemma 4 26B は比較実験専用です。同じ JSON スキーマ、プロンプト、temperature=0、
+seed=19、num_ctx=8192、think=false、候補1024・ToDo 256トークンで比較します。
+固定生成器の各構成の1〜2通目を開発用32通、3〜14通目を未使用の評価用192通とし、
+ハッシュを照合します。後者の結果を使って条件を選び直すと独立評価になりません。
+両集合のテンプレートは共通です。
+
+実行前に `manifest.json`、各通の終了時に `case-*.json`、完走時に
+`summary.json` を保存します。中断時は同一条件で `--resume` を付けて再開します。
+本文や自由記述の応答は保存しません。集計は採点器で座標・分類を再生して照合します。
+候補保留は全件、漏れと過剰はそれぞれ受理集合、ToDo は既知の漏れを除いた試行集合、
+joint は全件が分母です。通過集合が違うモデル間では、各率に加え両方が受理した
+同じ文書の比較も確認します。推論時間はモデルロードとローカル通信を含みます。
