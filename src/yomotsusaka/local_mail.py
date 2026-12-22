@@ -117,8 +117,14 @@ _PRIVATE = re.compile(
     r"(?<![a-z])ID(?![a-z])|電話番号|住所[：:=＝]|private|personal|student.?id|password", re.I
 )
 _TOKEN = re.compile(r"[@＠]|(?=[A-Za-z0-9_./+-]*[0-9])[A-Za-z0-9_./+-]{6,}|[0-9０-９]{5,}")
+# Recipient roles can name a person even without 氏名. Check these after
+# matching a complete public destination, never on a detached value alone.
+_NAME_ROLE = re.compile(
+    r"氏名|姓名|名前|宛名|別名|本名|名義|署名|フルネーム|宛先|[者人員客生]名(?!簿)|"
+    r"\b(?:name|recipient|signature)\b", re.I
+)
 _FIELD_NAME = re.compile(
-    r"氏名|姓名|名前|宛名|別名|番号|符号|記号|アドレス|メール(?:アドレス)?|"
+    rf"{_NAME_ROLE.pattern}|番号|符号|記号|アドレス|メール(?:アドレス)?|"
     r"ハンドル名|アカウント|(?<![a-z])ID(?![a-z])|コード|連絡先", re.I
 )
 _LABEL_END = re.compile(
@@ -166,9 +172,13 @@ def _check_residual(text: str, spans: list[Span]) -> None:
             any(_PRIVATE.search(part) or _FIELD_NAME.search(part) for part in parts[:-2])
             or len(_FIELD_NAME.findall(label)) > 1
             or (len(parts) > 2 and _ASSIGNMENT.search(field))
+            or (_MARK in field and not label.isascii() and re.search(r"[\s/／|｜]", label))
         ):
             raise MailHold("ambiguous_fields")
-        if _PRIVATE.search(field) or _LABEL_END.search(label) or "番号" in field:
+        if (
+            _PRIVATE.search(field) or _NAME_ROLE.search(field)
+            or _LABEL_END.search(label) or "番号" in field
+        ):
             if (
                 not label or value != _MARK or _TOKEN.search(context)
                 or (_FIELD_NAME.search(label) and not _LABEL_END.search(label))
@@ -209,6 +219,11 @@ def _resolve(text: str, response: str) -> list[Span]:
         # occurrence has a public role. Do not pick the first occurrence.
         while start != -1:
             end = start + len(quote)
+            if kind == EntityKind.PERSON and (
+                (start and text[start - 1].isalnum() and text[start - 1] != "は")
+                or (end < len(text) and text[end].isalnum() and not text.startswith("です", end))
+            ):
+                raise MailHold("partial_quote")
             if (
                 (start and re.search(r"[A-Za-z0-9@_/-]$", text[:start]))
                 or re.match(r"[A-Za-z0-9@_/-]", text[end:])

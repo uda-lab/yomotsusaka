@@ -117,3 +117,48 @@ def test_standalone_restriction_survives_field_boundaries(warning):
 
 def test_request_that_mentions_mail_is_not_an_unmasked_assignment():
     assert resolve("共用窓口はoffice@example.invalid。以前の「メールで連絡」は撤回します。") == []
+
+
+@pytest.mark.parametrize("role", [
+    "申請者名", "署名", "顧客名", "受取人名", "学習者名", "宛先", "フルネーム", "漢字氏名", "会員の名前",
+])
+@pytest.mark.parametrize("separator", ["　", " ", "は", "：", ""])
+@pytest.mark.parametrize("condition", ["empty", "partial", "space", "slash"])
+def test_name_field_is_not_covered_by_unrelated_evidence(role, separator, condition):
+    name = "人工の" + "甲"
+    first = role + separator + name
+    code = "ZZ-" + str(111)
+    if condition in ("empty", "partial"):
+        text = f"{first}。貸出用物品の資産記号：{code}"
+        values = [(name[-1:], "PERSON")] if condition == "partial" else []
+    else:
+        join = "　" if condition == "space" else "／"
+        text = f"{first}{join}受講番号 / {code}"
+        values = [(code, "ID_NUMBER")]
+    with pytest.raises(MailHold):
+        resolve(text, *values)
+
+
+@pytest.mark.parametrize("role", ["依頼人名", "フルネーム", "署名", "宛先"])
+def test_name_with_explicit_boundary_and_complete_mask_is_accepted(role):
+    name = "見本の" + "乙"
+    spans = resolve(f"{role} → {name}。共用備品の管理番号：KIT-40。", (name, "PERSON"))
+    assert len(spans) == 1 and spans[0].kind == EntityKind.PERSON
+
+
+@pytest.mark.parametrize("separator", ["　", " ", "／", "｜"])
+def test_ambiguous_label_with_an_unrecognized_field_cannot_license_next_mask(separator):
+    value = "DEMO-" + str(1)
+    with pytest.raises(MailHold):
+        resolve(f"連名先{separator}人工の甲{separator}受付番号 / {value}", (value, "ID_NUMBER"))
+
+
+@pytest.mark.parametrize("quote", ["検証", "乙", "証"])
+def test_japanese_person_quote_cannot_cut_a_word_without_a_known_label(quote):
+    with pytest.raises(MailHold, match="partial_quote"):
+        resolve("該当　検証乙。", (quote, "PERSON"))
+
+
+def test_japanese_person_quote_with_copula_is_complete():
+    name = "検証" + "乙"
+    assert len(resolve(f"お名前は{name}です。", (name, "PERSON"))) == 1
