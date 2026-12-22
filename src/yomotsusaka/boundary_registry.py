@@ -681,6 +681,20 @@ REGISTRY: tuple[BoundaryField, ...] = (
     # -- yomotsusaka.schemas ------------------------------------------------
     BoundaryField(
         module="yomotsusaka.schemas",
+        qualname="Todo.state",
+        exposure="private",
+        scrub_mechanism="never_emitted",
+        note="local task state, excluded from manifest and public CLI result",
+    ),
+    BoundaryField(
+        module="yomotsusaka.schemas",
+        qualname="Todo.actions",
+        exposure="private",
+        scrub_mechanism="never_emitted",
+        note="local action codes, excluded from manifest and public CLI result",
+    ),
+    BoundaryField(
+        module="yomotsusaka.schemas",
         qualname="EntityRecord.entity_id",
         exposure="agent_public",
         scrub_mechanism="opaque_id",
