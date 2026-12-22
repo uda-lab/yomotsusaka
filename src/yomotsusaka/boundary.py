@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from yomotsusaka.execution_gateway import ExecutionScope
+    from yomotsusaka.span_proposer import SpanProposer
 
 from pydantic import (
     BaseModel,
@@ -883,6 +884,13 @@ def process_document_request(
     ``vault_root`` is internally wrapped as :meth:`TenantScope.local`.
     """
     effective_tenant = _resolve_tenant(tenant, vault_root)
+    return _process_document(request, effective_tenant)
+
+
+def _process_document(
+    request: ProcessRequest, tenant: TenantScope, *, proposer: SpanProposer | None = None
+) -> ProcessResponse:
+    """Keep trusted proposer injection outside the public request schema."""
     # Boundary-side validation mirrors the kernel guard. If the kernel
     # tightens or relaxes _validate_doc_id, this call surfaces the
     # difference here (build_locator raises ValueError) instead of leaving
@@ -896,7 +904,8 @@ def process_document_request(
         doc_id=request.doc_id,
         raw_text=request.raw_text,
         spans=[s.to_internal() for s in request.spans],
-        vault_root=effective_tenant.vault_root,
+        vault_root=tenant.vault_root,
+        proposer=proposer,
     )
     return ProcessResponse(handle=_public_handle_for(handle.doc_id))
 

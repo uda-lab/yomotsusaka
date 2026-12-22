@@ -122,7 +122,9 @@ URLs, model identifiers, or remote stack traces).
 | `ollama_unavailable` | `run_batch --engine ollama` | Loopback service cannot be reached or returns a non-200 status. | Restore the local service and retry held documents; never switch provider automatically. |
 | `ollama_timeout` | `run_batch --engine ollama` | Local model lookup or generation exceeded the timeout. | Check whether the local service is busy; retry only after it is ready. |
 | `ollama_model_mismatch` | `run_batch --engine ollama` | The selected tag is absent or has a different digest. | Verify the installed model before retrying; no document is sent with a mismatched tag. |
-| `ollama_invalid_response` | `run_batch --engine ollama` | Invalid envelope, truncated generation or missing assistant content. | Inspect only the safe category; keep the document held and do not paste the response. |
+| `ollama_context_limit` | `run_batch --engine ollama` | Input exceeds the conservative context budget. | Held before transmission. Do not silently crop the document. |
+| `ollama_truncated` | `run_batch --engine ollama` | Generation hit the token limit. | Discard the partial response and hold this stage. |
+| `ollama_invalid_response` | `run_batch --engine ollama` | Invalid envelope or missing assistant content. | Inspect only the safe category; keep the document held and do not paste the response. |
 
 ## OperationalCategory
 

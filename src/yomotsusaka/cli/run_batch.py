@@ -36,10 +36,9 @@ from pathlib import Path
 from yomotsusaka.batch_runner import BatchRunner, BatchSummary
 from yomotsusaka.facade import LocalFacade
 from yomotsusaka.inference_backend import InferenceBackendError
-from yomotsusaka.local_mail import LocalMailProposer, process_pending_todo
+from yomotsusaka.local_mail import LocalMailProposer, MailHold, process_pending_todo
 from yomotsusaka.ollama_backend import OllamaBackend
 from yomotsusaka.schemas import DocumentManifest
-from yomotsusaka.span_proposer import SpanProposerError
 from yomotsusaka.tenant import TenantScope
 
 
@@ -184,13 +183,16 @@ def main(argv: list[str] | None = None) -> int:
                 task = process_pending_todo(backend, vault_root, manifest)
                 if task is None:
                     return
-            except (InferenceBackendError, SpanProposerError, OSError):
-                todo_held += 1
-                return
-            if task.state == "hold":
-                todo_held += 1
-            else:
-                todo_ready += 1
+                if task.state != "hold":
+                    todo_ready += 1
+                    return
+                reason = "model_hold"
+            except (InferenceBackendError, MailHold) as exc:
+                reason = exc.reason
+            except OSError:
+                reason = "todo_storage"
+            todo_held += 1
+            sys.stderr.write(f"local todo held for {manifest.doc_id}: {reason}\n")
 
         runner = BatchRunner(
             facade=facade, proposer=LocalMailProposer(backend),

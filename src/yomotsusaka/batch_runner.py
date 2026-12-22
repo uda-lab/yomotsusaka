@@ -46,6 +46,7 @@ from yomotsusaka.batch_queue import BatchQueue
 from yomotsusaka.boundary import ProcessRequest, SpanSpec, committed_manifest_for_index
 from yomotsusaka.facade import LocalFacade
 from yomotsusaka.inference_backend import InferenceBackendError
+from yomotsusaka.local_mail import LocalMailProposer, MailHold
 from yomotsusaka.schemas import DocumentManifest
 from yomotsusaka.span_proposer import DeterministicSpanProposer, SpanProposer
 
@@ -266,33 +267,21 @@ class BatchRunner:
             return None
 
         try:
-            spans = self._proposer.propose(raw_text)
-        except InferenceBackendError as exc:
-            logger.warning("batch_runner: inference held for %s: %s", safe_ref, exc.reason)
+            if isinstance(self._proposer, LocalMailProposer):
+                self._facade._process_local(
+                    ProcessRequest(doc_id=doc_id, raw_text=raw_text), self._proposer
+                )
+            else:
+                spans = self._proposer.propose(raw_text)
+                self._facade.process(ProcessRequest(
+                    doc_id=doc_id, raw_text=raw_text,
+                    spans=[SpanSpec(start=s.start, end=s.end, kind=s.kind) for s in spans],
+                ))
+        except (InferenceBackendError, MailHold) as exc:
+            logger.warning("batch_runner: candidate held for %s: %s", safe_ref, exc.reason)
             return None
         except Exception:
-            # ``SpanProposerError`` and ``InferenceBackendError`` are
-            # implementation-defined; any failure here is treated as a
-            # per-document failure. Log the path only, never the text.
-            logger.warning(
-                "batch_runner: proposer failed for %s (doc_id=%s)", safe_ref, doc_id
-            )
-            return None
-
-        span_specs = [
-            SpanSpec(start=s.start, end=s.end, kind=s.kind) for s in spans
-        ]
-        request = ProcessRequest(
-            doc_id=doc_id, raw_text=raw_text, spans=span_specs
-        )
-        try:
-            self._facade.process(request)
-        except Exception:
-            logger.warning(
-                "batch_runner: facade.process failed for %s (doc_id=%s)",
-                safe_ref,
-                doc_id,
-            )
+            logger.warning("batch_runner: processing failed for %s (doc_id=%s)", safe_ref, doc_id)
             return None
 
         # Re-load the committed manifest from the public manifests/

@@ -31,7 +31,7 @@ def run_local(inbox, vault):
 def stub_backend(monkeypatch, *, candidate=None, task=None):
     sent = []
 
-    def generate(prompt, *, max_tokens=512):
+    def generate(prompt, *, max_tokens=512, schema):
         sent.append(prompt)
         if max_tokens == 256:
             assert VALUE not in prompt
@@ -40,7 +40,7 @@ def stub_backend(monkeypatch, *, candidate=None, task=None):
                 raise task
             return task or '{"state":"action","actions":["check"]}'
         return candidate if candidate is not None else json.dumps(
-            [{"value": VALUE, "kind": "ID_NUMBER"}]
+            {"decision": "redact", "values": [{"value": VALUE, "kind": "ID_NUMBER"}]}
         )
 
     monkeypatch.setattr(run_batch, "OllamaBackend", lambda: Mock(generate=generate))
@@ -129,7 +129,7 @@ def test_model_digest_preflight_never_posts_if_tag_changed(monkeypatch):
     conn = Mock()
     conn.getresponse.return_value.status = 200
     conn.getresponse.return_value.read.return_value = json.dumps(
-        {"models": [{"name": ollama_backend.MODEL, "digest": "different"}]}
+        {"models": [{"name": ollama_backend.MUSE.name, "digest": "different"}]}
     ).encode()
     factory = Mock(return_value=conn)
     monkeypatch.setattr(ollama_backend.http.client, "HTTPConnection", factory)
@@ -143,8 +143,8 @@ def test_fixed_loopback_chat_and_payload(monkeypatch):
     conn = Mock()
     conn.getresponse.return_value.status = 200
     conn.getresponse.return_value.read.side_effect = [
-        json.dumps({"models": [{"name": ollama_backend.MODEL, "digest": ollama_backend.DIGEST}]}),
-        json.dumps({"model": ollama_backend.MODEL, "done": True, "done_reason": "stop",
+        json.dumps({"models": [{"name": ollama_backend.MUSE.name, "digest": ollama_backend.MUSE.digest}]}),
+        json.dumps({"model": ollama_backend.MUSE.name, "done": True, "done_reason": "stop",
                     "message": {"role": "assistant", "content": "[]"}}),
     ]
     factory = Mock(return_value=conn)
@@ -264,3 +264,34 @@ def test_failed_todo_write_stays_pending_without_losing_index(tmp_path, monkeypa
     assert run_local(inbox, vault) == 0
     assert "todo_ready=1 todo_held=0" in capsys.readouterr().out
     assert len(sent) == 1
+
+
+def test_verified_clear_uses_proposer_path_without_loosening_public_request(
+    tmp_path, monkeypatch, capsys
+):
+    from yomotsusaka.boundary import ProcessRequest
+    from yomotsusaka.facade import LocalFacade
+
+    inbox, vault = input_one(tmp_path)
+    text = "共用の窓口はdesk@example.invalid。ご案内です。"
+    next(inbox.iterdir()).write_text(text)
+    backend = Mock()
+    backend.generate.side_effect = [
+        '{"decision":"clear","values":[]}', '{"state":"none","actions":[]}',
+    ]
+    monkeypatch.setattr(run_batch, "OllamaBackend", lambda: backend)
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=1 todo_held=0" in capsys.readouterr().out
+    assert SearchGateway().load(vault) == 1
+    with pytest.raises(ValueError):
+        LocalFacade(vault).process(ProcessRequest(doc_id="ambiguous", raw_text=text, spans=[]))
+
+
+def test_diagnostic_does_not_echo_or_accept_model_text(tmp_path, monkeypatch, caplog):
+    inbox, vault = input_one(tmp_path)
+    sent = stub_backend(monkeypatch, candidate='{"decision":"clear","values":[]}')
+    assert run_local(inbox, vault) == 2
+    assert len(sent) == 1
+    assert "private_residual" in caplog.text
+    assert VALUE not in caplog.text
+    assert not (vault / "manifests").exists()
