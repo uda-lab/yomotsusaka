@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
+from typing import get_args
 
 from benchmark_raw import INPUTS, MeasuredBackend, collect, dataset, summarize
 from guard_controls import BASE, adjudicate, baseline, quotes, response
@@ -16,6 +17,7 @@ from notice_cases import REQUESTS
 
 from yomotsusaka import local_mail
 from yomotsusaka.eval.mail_quality import Role, evaluate, private_only
+from yomotsusaka.inference_backend import InferenceBackendError, InferenceBackendReason
 from yomotsusaka.local_mail import MailHold
 from yomotsusaka.ollama_backend import MUSE
 from yomotsusaka.redactor import redact
@@ -64,6 +66,12 @@ def literal_leak(case, spans):
     )
 
 
+def backend_reason(error):
+    if error.reason not in get_args(InferenceBackendReason):
+        raise ValueError("unknown backend failure") from None
+    return error.reason
+
+
 def score(case, decision, backend):
     spans, reason = decision
     row = {}
@@ -89,6 +97,9 @@ def score(case, decision, backend):
         except MailHold as exc:
             row["todo_reason"] = exc.reason
             return None
+        except InferenceBackendError as exc:
+            row["todo_reason"] = backend_reason(exc)
+            return None
         finally:
             row["todo_seconds"] = round(time.monotonic() - started, 4)
 
@@ -104,12 +115,17 @@ def score(case, decision, backend):
 
 def measure(case, backend, *, reference):
     started = time.monotonic()
-    reply = backend.generate(
-        local_mail._PROMPT + json.dumps(case.text, ensure_ascii=False),
-        max_tokens=local_mail.CANDIDATE_TOKENS, schema=local_mail._CANDIDATES,
-    )
+    try:
+        reply = backend.generate(
+            local_mail._PROMPT + json.dumps(case.text, ensure_ascii=False),
+            max_tokens=local_mail.CANDIDATE_TOKENS, schema=local_mail._CANDIDATES,
+        )
+    except InferenceBackendError as exc:
+        reply = None
+        left = right = (None, backend_reason(exc))
     elapsed = round(time.monotonic() - started, 4)
-    left, right = [adjudicate(g, case.text, reply) for g in (reference, local_mail)]
+    if reply is not None:
+        left, right = [adjudicate(g, case.text, reply) for g in (reference, local_mail)]
     old, new = left[0] is not None, right[0] is not None
     if old and new and left[0] != right[0]:
         raise RuntimeError("shared ToDo requires identical projections")
@@ -117,7 +133,7 @@ def measure(case, backend, *, reference):
     first = score(case, left, backend)
     second = first if left == right else score(case, right, backend)
     simulated = response(quotes(case))
-    proposal = positions(case.text, reply)
+    proposal = positions(case.text, reply) if reply is not None else None
     if proposal is None and (old or new):
         raise RuntimeError("unreplayable acceptance")
     return {

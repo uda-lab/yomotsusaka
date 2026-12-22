@@ -10,6 +10,7 @@ import pytest
 
 from yomotsusaka import local_mail
 from yomotsusaka.eval.mail_quality import Candidate, Case, Role
+from yomotsusaka.inference_backend import InferenceBackendError
 from yomotsusaka.schemas import EntityKind, Todo
 
 
@@ -79,6 +80,38 @@ def test_known_leak_on_reference_is_counted_without_invoking_todo(pair):
     assert report["groups"]["lost"]["reference"]["literal_leaks"] == 1
     assert report["reference"]["redaction"]["documents_with_leak"] == 1
     assert report["reference"]["todo"]["attempted"] == 0
+
+
+def test_failed_inference_checkpoint_is_preserved_across_resume(pair, tmp_path, monkeypatch):
+    import benchmark_raw
+
+    case = private_case()
+    backend = Mock(model=pair.MUSE)
+    monkeypatch.setattr(benchmark_raw, "dataset", lambda _: [case, case])
+    monkeypatch.setattr(benchmark_raw, "identity", lambda *_: {"test": True})
+    backend.generate.side_effect = [
+        pair.response(pair.quotes(case)),
+        InferenceBackendError("private detail", reason="ollama_timeout"),
+        KeyboardInterrupt(),
+        InferenceBackendError("private detail", reason="ollama_truncated"),
+    ]
+    output = tmp_path / "pair"
+    args = (output, "dev", backend, partial(pair.measure, reference=local_mail), pair.aggregate, {})
+    with pytest.raises(KeyboardInterrupt):
+        pair.collect(*args, resume=False)
+    first = output / "case-000.json"
+    checkpoint = first.read_bytes()
+    assert json.loads(checkpoint)["candidate"]["todo_reason"] == "ollama_timeout"
+    pair.collect(*args, resume=True)
+    assert first.read_bytes() == checkpoint and backend.generate.call_count == 4
+    assert all(b"private detail" not in p.read_bytes() for p in output.iterdir())
+    result = json.loads((output / "summary.json").read_bytes())
+    for arm in pair.ARMS:
+        assert result[arm]["documents"]["documents"] == 2
+        assert result[arm]["candidate_reason"] == {"ollama_truncated": 1}
+        assert result[arm]["todo_reason"] == {"ollama_timeout": 1}
+        assert result[arm]["todo"]["unavailable"] == 1
+        assert result[arm]["documents"]["joint_exact"] == 0
 
 
 @pytest.mark.parametrize("reply", [
