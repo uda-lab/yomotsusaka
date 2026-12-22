@@ -133,3 +133,21 @@ def test_offline_comparison_requires_matched_experiment_identity(bench, tmp_path
     bench.write(path, data)
     with pytest.raises(ValueError, match="only differing condition"):
         compare_raw.compare(muse, gemma)
+
+
+def test_perfect_quote_control_is_offline_and_count_only(bench, monkeypatch):
+    from compare_raw import guard_control
+
+    monkeypatch.setattr(bench.OllamaBackend, "generate", Mock(side_effect=AssertionError))
+    cases = [
+        Case("氏名：人工名。", (Candidate(3, 6, Role.PRIVATE, EntityKind.PERSON),), Todo("none", ())),
+        Case("お知らせです。", (), Todo("none", ())),
+    ]
+    muse = [{}, {"candidate_reason": "uncorroborated_clear"}]
+    gemma = [{}, {"candidate_reason": "model_hold"}]
+    report = guard_control(cases, muse, gemma)
+    assert report["held"] == report["held_no_private"] == 1
+    assert report["accepted"] == 1
+    assert report["muse_same_hold"] == 1 and report["gemma_same_hold"] == 0
+    assert "人工名" not in str(report)
+    bench.OllamaBackend.generate.assert_not_called()

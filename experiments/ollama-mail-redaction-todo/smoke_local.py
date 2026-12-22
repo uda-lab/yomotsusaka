@@ -26,7 +26,7 @@ from yomotsusaka.facade import LocalFacade
 from yomotsusaka.ollama_backend import OllamaBackend
 from yomotsusaka.schemas import EntityKind
 
-SAMPLE = (0, 1, 2, 3, 5, 8)
+SAMPLES = {"dev": (0, 1, 2, 3, 5, 8), "transfer": tuple(range(16))}
 
 
 def check(ok, category):
@@ -52,13 +52,14 @@ def invoke(inbox, vault, literals, *, expected_rc, reason=None):
                     strict=True))
 
 
-def run(output: Path):
+def run(output: Path, split: str):
     output = output.resolve()
     check(ROOT != output and ROOT not in output.parents, "choose external destination")
-    cases = dataset("dev")
+    cases = dataset(split)
+    sample = SAMPLES[split]
     backend = OllamaBackend()
-    config = identity(backend, "dev")
-    config.update(command="smoke_local.py", selection=SAMPLE, control="context limit")
+    config = identity(backend, split)
+    config.update(command="smoke_local.py", selection=sample, control="context limit")
     output.mkdir(mode=0o700)
     inbox, vault = output / "inbox", output / "vault"
     inbox.mkdir()
@@ -69,7 +70,7 @@ def run(output: Path):
     try:
         literals = set()
         ids = {}
-        for i in SAMPLE:
+        for i in sample:
             case = cases[i]
             name = f"case-{i:03d}.txt"
             ids[i] = "local-" + hashlib.sha256(name.encode()).hexdigest()
@@ -96,8 +97,16 @@ def run(output: Path):
                 if path.exists():
                     task = json.loads(path.read_bytes())["task"]
                     row["task_exact"] = task == json.loads(json.dumps(asdict(cases[i].todo)))
+            else:
+                check(not (vault / "todos" / f"{doc_id}.json").exists(), "task for held input")
+                check(not (vault / "manifests" / f"{doc_id}.json").exists(), "held manifest")
             write(output / f"case-{i:03d}.json", row)
         check(len(committed) == first["committed"], "unaccounted commit")
+        check(first["ready"] + first["todo_held"] == len(committed), "wrong task count")
+        snapshot = (vault / "index" / "manifests.jsonl").read_text().splitlines()
+        indexed = {json.loads(line)["doc_id"] for line in snapshot}
+        check(indexed == set(committed), "unexpected indexed document")
+        state["candidate_held"] = len(sample) - len(committed)
         response = facade.search(SearchRequest(query="<"))
         check(response.hits and not any(v in response.model_dump_json() for v in literals),
               "unsafe or missing search hits")
@@ -175,4 +184,5 @@ def run(output: Path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    run(parser.parse_args().output)
+    parser.add_argument("--split", choices=SAMPLES, required=True)
+    run(**vars(parser.parse_args()))

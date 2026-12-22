@@ -126,9 +126,10 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 
 同じ環境での CLI 実機検収には、次の人工入力専用の試験を使えます。
 
-    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --output /path/to/muse-cli
+    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --split dev --output /path/to/muse-cli
+    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --split transfer --output /path/to/muse-transfer-cli
 
-開発集合の固定6通と文脈予算超過の対照を生成し、通常の `run_batch` を
+開発集合の固定6通または別表現族の先頭16通に文脈予算超過の対照を加え、通常の `run_batch` を
 別プロセスで起動します。保存した投影・検索・通常権限の復元拒否と監査を検査し、
 この試験が新規作成した索引を除去して再構築・再検索を確認します。
 生成した inbox と試験用 vault は実行ディレクトリだけに残ります。
@@ -161,3 +162,8 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 両方の保存結果を再採点し、全件・共通受理集合・共通 ToDo 試行集合を比較できます。
 
     uv run python experiments/ollama-mail-redaction-todo/compare_raw.py --muse /path/to/muse-dev --gemma /path/to/gemma-dev
+
+比較の `guard_control` は推論完了後だけに行う検査です。正解の私的な値と
+種別を引用した応答を採点側で構成し、モデルを呼ばずに候補検査と Validator を
+通します。正しい引用でも止まる件数と、同じ文書・同じ理由で実測でも止まった
+件数を示します。保留時の実際のモデル出力が正しかったかは判定できません。
