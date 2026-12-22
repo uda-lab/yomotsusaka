@@ -129,3 +129,32 @@ def test_malformed_typed_todo_is_counted_without_interrupting_next_case():
     report = evaluate([case, case], lambda _: case.gold, lambda _: next(outcomes))
     assert report["todo"]["unavailable"] == 1
     assert report["documents"]["joint_exact"] == 1
+
+
+def test_correct_abstention_is_distinct_from_completed_extraction():
+    case = replace(example(), todo=Todo("hold", ()))
+    report = evaluate([case], lambda _: case.gold, lambda _: case.todo)
+    assert report["todo"]["held"] == report["todo"]["exact"] == 1
+    assert report["documents"]["joint_exact"] == 1
+    assert report["documents"]["joint_ready_exact"] == 0
+
+
+def test_one_shot_candidates_are_not_discarded_after_validation():
+    case = example()
+    report = evaluate([case], lambda _: iter(case.gold), lambda _: case.todo)
+    assert report["candidate"]["exact"] == 3
+    assert report["documents"]["joint_ready_exact"] == 1
+
+
+def test_failure_while_consuming_candidates_holds_only_that_document():
+    case = example()
+
+    def interrupted():
+        yield case.gold[0]
+        raise RuntimeError("private diagnostic")
+
+    predictions = iter((interrupted(), case.gold))
+    report = evaluate([case, case], lambda _: next(predictions), lambda _: case.todo)
+    assert report["documents"]["held"] == 1
+    assert report["documents"]["joint_ready_exact"] == 1
+    assert "diagnostic" not in str(report)

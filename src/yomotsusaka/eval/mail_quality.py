@@ -111,20 +111,20 @@ def _score_masks(expected, actual, counts: Counter[str]) -> tuple[int, int]:
 
 def evaluate(
     cases: Iterable[Case],
-    propose: Callable[[str], Sequence[Candidate]],
+    propose: Callable[[str], Iterable[Candidate]],
     extract_todo: Callable[[str], Todo | None],
 ) -> dict[str, object]:
     """Return structural counts only. Unknown, invalid, and unavailable are not passes."""
-    counts = Counter[str](documents=0, held=0, joint_exact=0)
+    counts = Counter[str](documents=0, held=0, joint_exact=0, joint_ready_exact=0)
     candidates = Counter[str](expected=0, proposed=0, exact=0, missing=0, extra=0, partial=0)
     masks = Counter[str](documents=0, documents_with_leak=0, documents_with_excess=0)
-    todo = Counter[str](attempted=0, available=0, state_exact=0, actions_exact=0, exact=0)
+    todo = Counter[str](attempted=0, available=0, held=0, state_exact=0, actions_exact=0, exact=0)
     entries: list[tuple[str, str, Sequence[PrivateDictEntry]]] = []
     for case in cases:
         counts["documents"] += 1
         expected = _validated(case.gold, len(case.text))
         try:
-            proposed = propose(case.text)
+            proposed = list(propose(case.text))
         except Exception:
             # A backend diagnostic can contain its input; never propagate it.
             counts.update(held=1, candidate_unavailable=1)
@@ -163,10 +163,14 @@ def evaluate(
             todo["unavailable"] += 1
             continue
         todo["available"] += 1
+        todo["held"] += int(task.state == "hold")
         state = case.todo.state == task.state
         actions = sorted(case.todo.actions) == sorted(task.actions)
         todo.update(state_exact=int(state), actions_exact=int(actions), exact=int(state and actions))
-        counts["joint_exact"] += int(not over and state and actions)
+        # A correct conflict classification is still pending operationally.
+        joint = not over and state and actions
+        counts["joint_exact"] += int(joint)
+        counts["joint_ready_exact"] += int(joint and task.state != "hold")
     consistency, violations = _check_placeholder_consistency(entries)
     return {
         "documents": dict(counts),
