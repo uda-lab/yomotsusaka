@@ -156,3 +156,8 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 試験内の manifest 群を一時退避し、辞書だけの全件拒否後に新しいプロセスから
 読める索引が空であることを検査します。最後に退避した manifest を戻し、
 同じ CLI で再構築した検索を確認します。運用 vault は指定できません。
+
+同一コミット・同一分割・同一条件で両モデルを実行した後は、推論なしで
+両方の保存結果を再採点し、全件・共通受理集合・共通 ToDo 試行集合を比較できます。
+
+    uv run python experiments/ollama-mail-redaction-todo/compare_raw.py --muse /path/to/muse-dev --gemma /path/to/gemma-dev

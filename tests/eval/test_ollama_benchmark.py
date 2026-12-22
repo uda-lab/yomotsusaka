@@ -88,3 +88,48 @@ def test_transfer_family_is_fixed_disjoint_and_balanced(bench):
     assert sum(not any(s.role is Role.PRIVATE for s in c.gold) for c in transfer) == 16
     for split in ("dev", "independent"):
         assert not {x.text for x in transfer}.intersection(x.text for x in bench.dataset(split))
+
+
+def test_paired_denominators_exclude_different_rejections(bench):
+    from compare_raw import paired
+
+    from yomotsusaka.eval.mail_quality import evaluate
+
+    case = Case("sample", (Candidate(0, 6, Role.PRIVATE, EntityKind.PERSON),), Todo("none", ()))
+    good = evaluate([case], lambda _: case.gold, lambda _: case.todo)
+    leak = evaluate([case], lambda _: [], lambda _: case.todo)
+    hold = evaluate([case], lambda _: None, lambda _: case.todo)
+    report = paired([good, hold, good, leak], [good, leak, hold, good])
+    assert report["total"]["n"] == 4
+    assert report["both_accepted"]["n"] == 2
+    assert report["both_accepted"]["muse"]["leak"] == 1
+    assert report["both_accepted"]["gemma"]["leak"] == 0
+    assert report["both_todo_attempted"]["n"] == 1
+    with pytest.raises(ValueError):
+        paired([good], [])
+
+
+def test_offline_comparison_requires_matched_experiment_identity(bench, tmp_path, monkeypatch):
+    import compare_raw
+
+    monkeypatch.setattr(bench, "dataset", lambda _: cases)
+    cases = [Case("sample", (), Todo("none", ()))]
+    monkeypatch.setattr(compare_raw, "dataset", lambda _: cases)
+    model = Mock()
+    model.generate.return_value = '{"decision":"hold","values":[]}'
+    monkeypatch.setattr(bench, "MeasuredBackend", lambda chosen: model)
+    monkeypatch.setattr(bench, "identity", lambda b, split: {
+        "model": {"name": b.model.name, "digest": b.model.digest},
+        "split": split, "input_sha256": bench.INPUTS[split], "revision": "test",
+    })
+    for name, choice in bench.MODELS.items():
+        model.model = choice
+        bench.run(tmp_path / name, "dev", name, resume=False)
+    muse, gemma = tmp_path / "muse", tmp_path / "gemma"
+    assert compare_raw.compare(muse, gemma)["both_accepted"]["n"] == 0
+    path = gemma / "manifest.json"
+    data = json.loads(path.read_bytes())
+    data["config"]["revision"] = "other"
+    bench.write(path, data)
+    with pytest.raises(ValueError, match="only differing condition"):
+        compare_raw.compare(muse, gemma)
