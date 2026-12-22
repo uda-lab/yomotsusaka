@@ -178,12 +178,17 @@ def identity(backend: OllamaBackend, split: str) -> dict:
 
 
 def run(output: Path, split: str, model: str, *, resume: bool) -> None:
+    backend = MeasuredBackend(MODELS[model])
+    collect(output, split, backend, predict, summarize, {}, resume=resume)
+
+
+def collect(output, split, backend, measure, aggregate, protocol, *, resume):
+    """Checkpoint each document once, independent of the scoring protocol."""
     output = output.resolve()
     if output == ROOT or ROOT in output.parents:
         raise ValueError("choose a new directory outside the repository")
     cases = dataset(split)
-    backend = MeasuredBackend(MODELS[model])
-    config = identity(backend, split)
+    config = {**identity(backend, split), **protocol}
     manifest = output / "manifest.json"
     if resume:
         previous = json.loads(manifest.read_bytes())
@@ -204,14 +209,14 @@ def run(output: Path, split: str, model: str, *, resume: bool) -> None:
                 if row["i"] != i or row["input_sha256"] != INPUTS[split]:
                     raise ValueError("incorrect checkpoint")
             else:
-                row = dict(i=i, input_sha256=INPUTS[split], **predict(case, backend))
+                row = dict(i=i, input_sha256=INPUTS[split], **measure(case, backend))
                 write(path, row)
             rows.append(row)
             state["completed"] = len(rows)
             write(manifest, state)
-            print(len(rows), row.get("candidate_reason", "accepted"),
+            print(len(rows), row.get("group", row.get("candidate_reason", "accepted")),
                   row.get("todo_reason", "-"), flush=True)
-        summary = summarize(cases, rows)
+        summary = aggregate(cases, rows)
         summary["inference_seconds"] = round(
             summary["candidate_seconds"] + summary["todo_seconds"], 2
         )
