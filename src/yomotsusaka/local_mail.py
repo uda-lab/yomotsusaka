@@ -123,6 +123,18 @@ _NAME_ROLE = re.compile(
     r"氏名|姓名|名前|宛名|別名|本名|名義|署名|フルネーム|宛先|[者人員客生]名(?!簿)|"
     r"\b(?:name|recipient|signature)\b", re.I
 )
+# A Japanese role can introduce a name without a suffix or punctuation.
+# Require its value to account for the entire assignment. Only closed
+# pronoun/role predicates are exempt; they never establish public evidence.
+_ROLE_FIELD = re.compile(
+    r"(?:[一-龯々]{1,24}[者人員客係主]|担当|代表|代理|送付先|送り先|届け先)"
+    r"(?:様|殿|さん)?(?=は|[\s（(「『：:=＝→⇒/／|｜])"
+)
+_IMPERSONAL = re.compile(
+    r"(?:[受送]信者|担当者?|責任者|代理人|申請者)は"
+    r"(?:あなた|私|当方|先方|(?:受付|案内|運営|設営|会計)(?:係|担当))"
+    r"(?:です(?:ので|が)?|では(?:なく|ない|ありません))"
+)
 _FIELD_NAME = re.compile(
     rf"{_NAME_ROLE.pattern}|番号|符号|記号|アドレス|メール(?:アドレス)?|"
     r"ハンドル名|アカウント|(?<![a-z])ID(?![a-z])|コード|連絡先", re.I
@@ -150,7 +162,7 @@ def _check_residual(text: str, spans: list[Span]) -> None:
     public = False
     for clause in re.split(r"[。！？、，,\n;；]|\.\s+", residual):
         field = _HEADER.sub("", clause.strip())
-        if not field:
+        if not field or _IMPERSONAL.fullmatch(field):
             continue
         parts = _SEPARATOR.split(field)
         value = parts[-1].strip().removesuffix("です").strip().removesuffix(".")
@@ -168,6 +180,9 @@ def _check_residual(text: str, spans: list[Span]) -> None:
             continue
         # A mask accounts for exactly one complete value, never an earlier
         # assignment, a partial name, or another field on the same line.
+        role = _ROLE_FIELD.search(field)
+        if role and (len(parts) != 2 or role.end() != len(label) or value != _MARK):
+            raise MailHold("private_residual")
         if (
             any(_PRIVATE.search(part) or _FIELD_NAME.search(part) for part in parts[:-2])
             or len(_FIELD_NAME.findall(label)) > 1

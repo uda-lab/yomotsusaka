@@ -162,3 +162,32 @@ def test_japanese_person_quote_cannot_cut_a_word_without_a_known_label(quote):
 def test_japanese_person_quote_with_copula_is_complete():
     name = "検証" + "乙"
     assert len(resolve(f"お名前は{name}です。", (name, "PERSON"))) == 1
+
+
+@pytest.mark.parametrize("role", [
+    "受取人", "申請者", "届出人", "発注者", "引受人", "案内係", "担当", "責任者様",
+])
+@pytest.mark.parametrize("separator", ["は", "　", " ", "／", "（", "→", "："])
+def test_bare_person_role_needs_its_own_value_mask(role, separator):
+    name = "人工の" + "甲"
+    code = "ZZ-" + str(32)
+    first = f"{role}{separator}{name}"
+    with pytest.raises(MailHold):
+        resolve(f"{first}。貸出用物品の資産記号：BOX/0123。")
+    with pytest.raises(MailHold):
+        resolve(f"直通番号 / {code}。{first}。", (code, "ID_NUMBER"))
+    with pytest.raises(MailHold):
+        resolve(f"{first}申請番号は{code}。", (code, "ID_NUMBER"))
+    if separator in ("は", "→", "："):
+        assert len(resolve(first, (name, "PERSON"))) == 1
+
+
+@pytest.mark.parametrize("statement", [
+    "担当はあなたですので", "受信者は受付係ではなく", "送信者は会計担当です",
+])
+def test_impersonal_statement_alone_is_not_evidence_of_public_content(statement):
+    with pytest.raises(MailHold):
+        resolve(statement)
+    assert resolve(statement + "、共用窓口はoffice@example.invalid。") == []
+    with pytest.raises(MailHold):
+        resolve(statement + "人工の甲。共用窓口はoffice@example.invalid。")

@@ -315,6 +315,22 @@ def test_clear_must_not_publish_negated_or_unrelated_contacts(
     assert SearchGateway().load(vault) == 0
 
 
+@pytest.mark.parametrize("role", ["受取人", "申請者", "届出人"])
+def test_clear_omitting_recipient_fails_before_commit_and_todo(
+    tmp_path, monkeypatch, caplog, role
+):
+    inbox, vault = input_one(tmp_path)
+    name = "人工の" + "甲"
+    next(inbox.iterdir()).write_text(f"{role}は{name}。貸出用物品の資産記号：BOX/0123。")
+    sent = stub_backend(monkeypatch, candidate='{"decision":"clear","values":[]}')
+    assert run_local(inbox, vault) == 2
+    assert len(sent) == 1
+    assert "private_residual" in caplog.text and name not in caplog.text
+    assert not (vault / "manifests").exists()
+    assert not (vault / "todos").exists()
+    assert SearchGateway().load(vault) == 0
+
+
 def test_dictionary_without_manifest_never_restarts_inference(tmp_path, monkeypatch):
     inbox, vault = input_one(tmp_path)
     sent = stub_backend(monkeypatch)
