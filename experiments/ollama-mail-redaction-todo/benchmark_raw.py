@@ -10,9 +10,11 @@ import subprocess
 import time
 from collections import Counter
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 
 from evaluate_raw import fixed_subset
+from notice_cases import NOTICE_SEED, notice_cases
 from synthetic import SEED
 from transfer_cases import TRANSFER_SEED, transfer_cases
 
@@ -37,9 +39,16 @@ MODELS = {
     ),
 }
 INPUTS = {
+    "notices": "242d8c16d74b4d51430be9660660f80abb8ac00beb0d663db5129e4bceead3c4",
     "transfer": "165585030f157153f396e5cbf5ef3a9d70cd9efa0cc0b975a1b7b7d91d8c3edf",
     "dev": "76f7da9377269cbff54c83a428b2a0be32f4eb23124a96bcf825bdd22586729e",
     "independent": "86cf6f440f5c3a7866aac3a4b6e6045fbb9bb46cdf1d9ad1e2e6023c143c157e",
+}
+GENERATORS = {
+    "dev": (SEED, fixed_subset),
+    "independent": (SEED, partial(fixed_subset, independent=True)),
+    "transfer": (TRANSFER_SEED, transfer_cases),
+    "notices": (NOTICE_SEED, notice_cases),
 }
 
 
@@ -58,7 +67,7 @@ class MeasuredBackend(OllamaBackend):
 
 
 def dataset(split: str) -> list[Case]:
-    cases = transfer_cases() if split == "transfer" else fixed_subset(independent=split == "independent")
+    cases = GENERATORS[split][1]()
     payload = [
         {
             "text": x.text,
@@ -168,7 +177,7 @@ def identity(backend: OllamaBackend, split: str) -> dict:
         "platform": platform.platform(),
         "machine": platform.machine(),
         "lock_sha256": hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
-        "split": split, "input_sha256": INPUTS[split], "generator_seed": TRANSFER_SEED if split == "transfer" else SEED,
+        "split": split, "input_sha256": INPUTS[split], "generator_seed": GENERATORS[split][0],
         "backend": "Ollama loopback /api/chat",
         "ollama": backend._json("GET", "/api/version", timeout=5)["version"],
         "model": asdict(backend.model), "options": OPTIONS, "think": False,

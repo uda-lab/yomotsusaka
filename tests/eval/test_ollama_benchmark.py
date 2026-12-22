@@ -90,6 +90,23 @@ def test_transfer_family_is_fixed_disjoint_and_balanced(bench):
         assert not {x.text for x in transfer}.intersection(x.text for x in bench.dataset(split))
 
 
+def test_notice_inputs_and_task_balance_are_fixed_without_scoring(bench):
+    from notice_cases import LAYOUTS, REQUESTS
+
+    cases = bench.dataset("notices")
+    assert len(LAYOUTS) == 16 and len(REQUESTS) == 6
+    assert len(cases) == len({c.text for c in cases}) == 96
+    assert [c.todo for c in cases] == [t for _, t in REQUESTS] * len(LAYOUTS)
+    assert sum(not any(s.role == Role.PRIVATE for s in c.gold) for c in cases) == 24
+    assert sum(
+        any(c.text[s.start:s.end] == c.text[t.start:t.end]
+            for s in c.gold if s.role == Role.PRIVATE for t in c.gold if t.role == Role.DATE)
+        for c in cases
+    ) == 24
+    for split in ("dev", "independent", "transfer"):
+        assert not {c.text for c in cases}.intersection(x.text for x in bench.dataset(split))
+
+
 def test_paired_denominators_exclude_different_rejections(bench):
     from compare_raw import paired
 
