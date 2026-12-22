@@ -14,6 +14,7 @@ from pathlib import Path
 
 from evaluate_raw import fixed_subset
 from synthetic import SEED
+from transfer_cases import TRANSFER_SEED, transfer_cases
 
 from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate, private_only
 from yomotsusaka.inference_backend import InferenceBackendError
@@ -36,13 +37,14 @@ MODELS = {
     ),
 }
 INPUTS = {
+    "transfer": "165585030f157153f396e5cbf5ef3a9d70cd9efa0cc0b975a1b7b7d91d8c3edf",
     "dev": "76f7da9377269cbff54c83a428b2a0be32f4eb23124a96bcf825bdd22586729e",
     "independent": "86cf6f440f5c3a7866aac3a4b6e6045fbb9bb46cdf1d9ad1e2e6023c143c157e",
 }
 
 
 def dataset(split: str) -> list[Case]:
-    cases = fixed_subset(independent=split == "independent")
+    cases = transfer_cases() if split == "transfer" else fixed_subset(independent=split == "independent")
     payload = [
         {
             "text": x.text,
@@ -150,7 +152,7 @@ def identity(backend: OllamaBackend, split: str) -> dict:
         "platform": platform.platform(),
         "machine": platform.machine(),
         "lock_sha256": hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
-        "split": split, "input_sha256": INPUTS[split], "generator_seed": SEED,
+        "split": split, "input_sha256": INPUTS[split], "generator_seed": TRANSFER_SEED if split == "transfer" else SEED,
         "backend": "Ollama loopback /api/chat",
         "ollama": backend._json("GET", "/api/version", timeout=5)["version"],
         "model": asdict(backend.model), "options": OPTIONS, "think": False,

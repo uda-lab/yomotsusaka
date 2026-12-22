@@ -75,3 +75,16 @@ def test_checkpoint_resume_refuses_changed_config_and_does_not_rerun(bench, tmp_
         bench.run(output, "dev", "muse", resume=True)
     with pytest.raises(ValueError):
         bench.run(bench.ROOT / "not-allowed", "dev", "muse", resume=False)
+
+
+def test_transfer_family_is_fixed_disjoint_and_balanced(bench):
+    from collections import Counter
+
+    transfer = bench.dataset("transfer")
+    assert len(transfer) == len({case.text for case in transfer}) == 64
+    assert Counter(c.todo.state for c in transfer) == {
+        "action": 32, "conditional": 8, "done": 8, "none": 8, "hold": 8,
+    }
+    assert sum(not any(s.role is Role.PRIVATE for s in c.gold) for c in transfer) == 16
+    for split in ("dev", "independent"):
+        assert not {x.text for x in transfer}.intersection(x.text for x in bench.dataset(split))
