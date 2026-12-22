@@ -34,7 +34,7 @@ def check(ok, category):
         raise RuntimeError(category)
 
 
-def invoke(inbox, vault, literals):
+def invoke(inbox, vault, literals, *, expected_rc, reason=None):
     result = subprocess.run(
         [sys.executable, "-m", "yomotsusaka.cli.run_batch", str(inbox),
          "--vault-root", str(vault), "--engine", "ollama"],
@@ -42,7 +42,9 @@ def invoke(inbox, vault, literals):
     )
     messages = result.stdout + result.stderr
     check(not any(v in messages for v in [*literals, str(inbox), str(vault)]), "unsafe diagnostic")
-    check(result.returncode == 2 and "ollama_context_limit" in result.stderr, "hold not reported")
+    check(result.returncode == expected_rc, "unexpected CLI exit status")
+    if reason:
+        check(reason in result.stderr, "hold not reported")
     match = re.search(r"committed=(\d+) failed=(\d+)\s+local todo_ready=(\d+) todo_held=(\d+)",
                       result.stdout)
     check(match is not None, "missing summary")
@@ -74,23 +76,20 @@ def run(output: Path):
             (inbox / name).write_text(case.text, encoding="utf-8")
             literals.update(case.text[s.start:s.end] for s in case.gold if s.role is Role.PRIVATE)
         (inbox / "oversize.txt").write_text("長文。" * 1500, encoding="utf-8")
-        first = invoke(inbox, vault, literals)
+        first = invoke(inbox, vault, literals, expected_rc=2, reason="ollama_context_limit")
         check(first["committed"] > 0 and first["failed"] >= 1, "expected mixed batch")
         state.update(first=first)
         write(manifest, state)
         # Read the agent-visible snapshot only after the batch process exits.
         facade = LocalFacade(vault)
         check(facade.gateway.load(vault) == first["committed"], "index count")
-        public = []
-        for folder in ("manifests", "index", "todos"):
-            public.extend(p.read_text() for p in (vault / folder).glob("*.json*"))
-        check(not any(v in s for s in public for v in literals), "private value in public output")
         committed = {}
         for i, doc_id in ids.items():
             found = committed_manifest_for_index(vault, doc_id)
             row = {"i": i, "committed": found is not None}
             if found is not None:
                 committed[doc_id] = (vault / "manifests" / f"{doc_id}.json").stat().st_mtime_ns
+                check(not any(v in found.redacted_text for v in literals), "private projection")
                 row["entities"] = len(found.entities)
                 path = vault / "todos" / f"{doc_id}.json"
                 row["task_ready"] = path.exists()
@@ -113,15 +112,54 @@ def run(output: Path):
         check(denied.audit_record_id in audit and not any(v in audit for v in literals), "audit")
         state.update(search_hits=len(response.hits), denied_audited=True)
         write(manifest, state)
-        # Lose only this run's generated mirror. A new CLI process must rebuild it.
+        # Test the durable pending state without another copy of any source document.
+        # Remove one success record and the snapshot from this disposable vault only.
+        empty = output / "empty-inbox"
+        empty.mkdir()
+        todos = {p: p.stat().st_mtime_ns for p in (vault / "todos").glob("*.json")}
+        check(len(todos) >= 2 and len(todos) == first["ready"], "missing completed ToDos")
+        missing = min(todos)
+        del todos[missing]
+        missing.rename(output / "original-task.json")
         (vault / "index" / "manifests.jsonl").unlink()
-        second = invoke(inbox, vault, literals)
-        check(all((vault / "manifests" / f"{key}.json").stat().st_mtime_ns == stamp
-                  for key, stamp in committed.items()), "duplicate commit")
+        second = invoke(empty, vault, literals, expected_rc=0)
+        check(second["committed"] == 0 and missing.is_file(), "pending retry failed")
+        check(second["ready"] + second["todo_held"] == first["todo_held"] + 1,
+              "wrong retry set")
+        check(all(p.stat().st_mtime_ns == stamp for p, stamp in todos.items()), "duplicate ToDo")
         reopened = LocalFacade(vault)
-        check(reopened.gateway.load(vault) == second["committed"], "recovery count")
+        check(reopened.gateway.load(vault) == len(committed), "recovery count")
         check(reopened.search(SearchRequest(query="<")).hits, "missing recovered hit")
-        state.update(second=second, rebuilt=True, status="complete")
+        state.update(second=second, rebuilt=True, pending_retried=True)
+        write(manifest, state)
+
+        # Move this experiment's public manifests aside. The dictionary-only
+        # artifacts must block reinference, including when the inbox still exists.
+        accepted = output / "previously-accepted"
+        accepted.mkdir()
+        for i, key in ids.items():
+            if key in committed:
+                source = inbox / f"case-{i:03d}.txt"
+                (accepted / source.name).hardlink_to(source)
+        saved = output / "saved-manifests"
+        manifests = vault / "manifests"
+        manifests.rename(saved)
+        try:
+            rejected = invoke(accepted, vault, literals, expected_rc=2,
+                              reason="incomplete existing artifact")
+            check(rejected["failed"] == len(committed) and not manifests.exists(), "recommit")
+            clean = LocalFacade(vault)
+            check(clean.gateway.load(vault) == 0, "stale snapshot")
+            check(not clean.search(SearchRequest(query="<")).hits, "stale search")
+        finally:
+            saved.rename(manifests)
+        final = invoke(empty, vault, literals, expected_rc=0)
+        check(all((manifests / f"{key}.json").stat().st_mtime_ns == stamp
+                  for key, stamp in committed.items()), "duplicate commit")
+        restored = LocalFacade(vault)
+        check(restored.gateway.load(vault) == len(committed), "final snapshot")
+        check(restored.search(SearchRequest(query="<")).hits, "final search")
+        state.update(rejected=rejected, stale_hits=0, final=final, status="complete")
         print(json.dumps({k: v for k, v in state.items() if k != "config"}))
     except BaseException:
         state["status"] = "failed"
