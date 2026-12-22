@@ -109,6 +109,7 @@ _PRIVATE = re.compile(
     r"(?<![a-z])ID(?![a-z])|電話番号|住所[：:=＝]|private|personal|student.?id|password", re.I
 )
 _TOKEN = re.compile(r"[@＠]|(?=[A-Za-z0-9_./+-]*[0-9])[A-Za-z0-9_./+-]{6,}|[0-9０-９]{5,}")
+_FIELD_NAME = re.compile(r"氏名|姓名|名前|番号|アドレス|メール(?:アドレス)?|ハンドル名|アカウント|ID|コード|連絡先")
 _SEPARATOR = re.compile(r"[：:=＝]|は")
 _CONTACT = re.compile(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_/-]*[0-9][A-Za-z0-9_/-]*")
@@ -122,13 +123,20 @@ def _check_residual(text: str, spans: list[Span]) -> None:
     for span in reversed(spans):
         residual = residual[:span.start] + _MARK + residual[span.end:]
     public = False
-    for field in re.split(r"[。！？\n;；]|\.\s+", residual):
+    for field in re.split(r"[。！？、，,\n;；]|\.\s+", residual):
         if not field.strip():
             continue
         parts = _SEPARATOR.split(field)
         value = parts[-1].strip().removesuffix("です").strip().removesuffix(".")
         label = parts[-2].strip() if len(parts) > 1 else ""
         context = " ".join(parts[:-1])
+        # A trailing mask only provides evidence about its own field. Reject
+        # earlier assignments if their boundaries cannot be verified.
+        if (
+            any(_PRIVATE.search(part) or "番号" in part for part in parts[:-2])
+            or len(_FIELD_NAME.findall(label)) > 1
+        ):
+            raise MailHold("ambiguous_fields")
         if (
             not _PRIVATE.search(field) and not _NEGATED.search(context)
             and not _TOKEN.search(context)

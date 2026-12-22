@@ -327,3 +327,15 @@ def test_dictionary_without_manifest_never_restarts_inference(tmp_path, monkeypa
     assert dictionary.stat().st_mtime_ns == stamp
     assert not list((vault / "manifests").glob("*.json"))
     assert SearchGateway().load(vault) == 0
+
+
+@pytest.mark.parametrize("separator", ["、", ", ", "，", " ", "／", ""])
+@pytest.mark.parametrize("assignment", ["：", "　"])
+def test_prior_name_cannot_hide_behind_later_mask(tmp_path, monkeypatch, separator, assignment):
+    inbox, vault = input_one(tmp_path)
+    next(inbox.iterdir()).write_text(f"氏名{assignment}人工の甲{separator}社員番号：{VALUE}。")
+    sent = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 2
+    assert len(sent) == 1
+    assert not (vault / "manifests").exists()
+    assert SearchGateway().load(vault) == 0

@@ -92,3 +92,9 @@ def test_context_guard_and_nonstop_are_holds(monkeypatch):
         backend.generate("文", schema={"type": "object"})
     assert caught.value.reason == "ollama_truncated"
     assert json.loads(call.call_args.kwargs["body"])["format"] == {"type": "object"}
+
+
+def test_distinct_fields_require_both_values_to_be_removed():
+    text = "氏名：人工の甲、社員番号：DEMO-001。"
+    spans = candidates(text, "redact", ("人工の甲", "PERSON"), ("DEMO-001", "ID_NUMBER"))
+    assert [s.kind for s in spans] == [EntityKind.PERSON, EntityKind.ID_NUMBER]
