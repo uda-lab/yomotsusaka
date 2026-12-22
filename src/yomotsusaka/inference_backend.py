@@ -31,6 +31,12 @@ InferenceBackendReason = Literal[
     "vllm_oom",
     "vllm_http_error",
     "vllm_rate_limited",
+    "ollama_unavailable",
+    "ollama_timeout",
+    "ollama_model_mismatch",
+    "ollama_invalid_response",
+    "ollama_context_limit",
+    "ollama_truncated",
 ]
 """Stable wire identifiers for inference-backend failures.
 
@@ -130,6 +136,16 @@ class InferenceBackend(ABC):
     @abstractmethod
     def health_check(self) -> bool:
         """Return ``True`` if the backend is reachable and ready."""
+
+
+class StructuredInferenceBackend(InferenceBackend):
+    """Backend capable of constraining generation to a supplied JSON schema."""
+
+    @abstractmethod
+    def generate(
+        self, prompt: str, *, max_tokens: int = 512, schema: dict | None = None
+    ) -> str:
+        """Generate with optional structural constraints. Never retry unconstrained."""
 
 
 class DummyBackend(InferenceBackend):

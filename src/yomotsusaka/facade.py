@@ -50,6 +50,10 @@ Out of scope
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from yomotsusaka.span_proposer import SpanProposer
 
 from yomotsusaka.boundary import (
     InspectRequest,
@@ -64,6 +68,7 @@ from yomotsusaka.boundary import (
     SearchResponse,
     StatusReportRequest,
     StatusReportResponse,
+    _process_document,
     execute_request,
     inspect_request,
     process_document_request,
@@ -166,6 +171,10 @@ class LocalFacade:
     def process(self, request: ProcessRequest) -> ProcessResponse:
         """Delegate to :func:`boundary.process_document_request`."""
         return process_document_request(request, tenant=self._tenant)
+
+    def _process_local(self, request: ProcessRequest, proposer: SpanProposer) -> ProcessResponse:
+        """Use the pipeline's explicit proposer path, including verified no-op results."""
+        return _process_document(request, self._tenant, proposer=proposer)
 
     def inspect(
         self, request: InspectRequest

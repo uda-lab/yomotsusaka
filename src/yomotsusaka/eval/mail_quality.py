@@ -16,7 +16,7 @@ from yomotsusaka.eval.redaction_quality import (
     coordinate_difference,
 )
 from yomotsusaka.redactor import Span, redact
-from yomotsusaka.schemas import EntityKind, PrivateDictEntry
+from yomotsusaka.schemas import EntityKind, PrivateDictEntry, Todo
 
 
 class Role(StrEnum):
@@ -32,12 +32,6 @@ class Candidate:
     end: int
     role: Role
     kind: EntityKind | None = None
-
-
-@dataclass(frozen=True)
-class Todo:
-    state: str
-    actions: tuple[str, ...]
 
 
 @dataclass(frozen=True, repr=False)

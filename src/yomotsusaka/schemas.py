@@ -8,6 +8,7 @@ mutation of vault-adjacent data structures.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
@@ -49,6 +50,12 @@ class BatchStatus(str, Enum):
 # ---------------------------------------------------------------------------
 # Core schemas
 # ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Todo:
+    state: str
+    actions: tuple[str, ...]
+
 
 class EntityRecord(BaseModel, frozen=True):
     """Agent-safe metadata for a single detected private entity."""

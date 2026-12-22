@@ -36,14 +36,22 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from yomotsusaka.batch_queue import BatchQueue
-from yomotsusaka.boundary import ProcessRequest, SpanSpec
+from yomotsusaka.boundary import (
+    ProcessRequest,
+    SpanSpec,
+    _has_artifact,
+    committed_manifest_for_index,
+)
 from yomotsusaka.facade import LocalFacade
+from yomotsusaka.inference_backend import InferenceBackendError
+from yomotsusaka.local_mail import LocalMailProposer, MailHold
 from yomotsusaka.schemas import DocumentManifest
 from yomotsusaka.span_proposer import DeterministicSpanProposer, SpanProposer
 
@@ -186,12 +194,42 @@ class BatchRunner:
         self,
         facade: LocalFacade,
         proposer: SpanProposer | None = None,
+        *,
+        resume_committed: bool = False,
+        on_redacted: Callable[[DocumentManifest], None] | None = None,
     ) -> None:
         self._facade = facade
         self._proposer: SpanProposer = (
             proposer if proposer is not None else DeterministicSpanProposer()
         )
         self._queue = BatchQueue()
+        self._resume_committed = resume_committed
+        self._on_redacted = on_redacted
+        self._committed: dict[str, DocumentManifest] = {}
+        self._incomplete: set[str] = set()
+
+    def _restore_committed(self) -> None:
+        # Each run is a complete rebuild, including repeated use of one runner.
+        self._committed.clear()
+        self._incomplete.clear()
+        self._facade.gateway.clear_index()
+        root = self._facade.vault_root
+        for path in sorted((root / "manifests").glob("*.json")):
+            found = committed_manifest_for_index(root, path.stem)
+            if found is None:
+                self._incomplete.add(path.stem)
+            else:
+                self._facade.gateway.index(found)
+                self._committed[found.doc_id] = found
+                if self._on_redacted and re.fullmatch(r"local-[0-9a-f]{64}", found.doc_id):
+                    self._on_redacted(found)
+        if self._incomplete:
+            logger.warning("batch_runner: incomplete artifacts=%d", len(self._incomplete))
+
+    @staticmethod
+    def _opaque_doc_id(path: Path, inbox: Path) -> str:
+        rel = path.relative_to(inbox).as_posix().encode()
+        return "local-" + hashlib.sha256(rel).hexdigest()
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -213,6 +251,18 @@ class BatchRunner:
         whole batch. The runner only surfaces unexpected exceptions (e.g.
         a kernel programmer error) to the caller.
         """
+        legacy_id = _derive_doc_id(path, inbox)
+        doc_id = self._opaque_doc_id(path, inbox) if self._resume_committed else legacy_id
+        if self._resume_committed:
+            for existing_id in (doc_id, legacy_id):
+                if existing_id in self._committed:
+                    return self._committed[existing_id]
+                if existing_id in self._incomplete or _has_artifact(
+                    self._facade.vault_root, existing_id
+                ):
+                    logger.warning("batch_runner: incomplete existing artifact for %s", doc_id)
+                    return None
+        safe_ref = doc_id if self._resume_committed else path
         try:
             raw_text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -220,35 +270,25 @@ class BatchRunner:
             # file's bytes are not valid UTF-8. Treating it as a per-doc
             # failure (rather than an exception that aborts the batch)
             # preserves the documented failure-isolation contract.
-            logger.warning("batch_runner: read failed for %s", path)
+            logger.warning("batch_runner: read failed for %s", safe_ref)
             return None
 
-        doc_id = _derive_doc_id(path, inbox)
         try:
-            spans = self._proposer.propose(raw_text)
-        except Exception:
-            # ``SpanProposerError`` and ``InferenceBackendError`` are
-            # implementation-defined; any failure here is treated as a
-            # per-document failure. Log the path only, never the text.
-            logger.warning(
-                "batch_runner: proposer failed for %s (doc_id=%s)", path, doc_id
-            )
+            if isinstance(self._proposer, LocalMailProposer):
+                self._facade._process_local(
+                    ProcessRequest(doc_id=doc_id, raw_text=raw_text), self._proposer
+                )
+            else:
+                spans = self._proposer.propose(raw_text)
+                self._facade.process(ProcessRequest(
+                    doc_id=doc_id, raw_text=raw_text,
+                    spans=[SpanSpec(start=s.start, end=s.end, kind=s.kind) for s in spans],
+                ))
+        except (InferenceBackendError, MailHold) as exc:
+            logger.warning("batch_runner: candidate held for %s: %s", safe_ref, exc.reason)
             return None
-
-        span_specs = [
-            SpanSpec(start=s.start, end=s.end, kind=s.kind) for s in spans
-        ]
-        request = ProcessRequest(
-            doc_id=doc_id, raw_text=raw_text, spans=span_specs
-        )
-        try:
-            self._facade.process(request)
         except Exception:
-            logger.warning(
-                "batch_runner: facade.process failed for %s (doc_id=%s)",
-                path,
-                doc_id,
-            )
+            logger.warning("batch_runner: processing failed for %s (doc_id=%s)", safe_ref, doc_id)
             return None
 
         # Re-load the committed manifest from the public manifests/
@@ -280,6 +320,10 @@ class BatchRunner:
             )
             return None
 
+        if self._resume_committed:
+            self._committed[doc_id] = manifest
+        if self._on_redacted is not None:
+            self._on_redacted(manifest)
         return manifest
 
     # ------------------------------------------------------------------
@@ -316,17 +360,22 @@ class BatchRunner:
             if not p.is_symlink() and p.is_file()
         )
 
-        batch = self._queue.submit(doc_refs)
+        if self._resume_committed:
+            self._restore_committed()
+            safe_refs = [self._opaque_doc_id(Path(ref), inbox) for ref in doc_refs]
+        else:
+            safe_refs = doc_refs
+        batch = self._queue.submit(safe_refs)
         started_at = datetime.now(timezone.utc)
         if doc_refs:
             self._queue.start(batch.batch_id)
 
         manifests: list[DocumentManifest] = []
         failed_refs: list[str] = []
-        for doc_ref in doc_refs:
+        for doc_ref, safe_ref in zip(doc_refs, safe_refs, strict=True):
             manifest = self._process_one(Path(doc_ref), inbox)
             if manifest is None:
-                failed_refs.append(doc_ref)
+                failed_refs.append(safe_ref)
             else:
                 manifests.append(manifest)
 
@@ -357,7 +406,11 @@ class BatchRunner:
         # mirror is missing.
         index_persisted = True
         try:
-            self._facade.gateway.snapshot(self._facade.vault_root)
+            if (
+                not self._resume_committed or self._committed
+                or self._facade.gateway.has_snapshot(self._facade.vault_root)
+            ):
+                self._facade.gateway.snapshot(self._facade.vault_root)
         except OSError:
             # Count-only log: never echo the vault path or any manifest
             # content. The path is caller-public for MVP but the runner's

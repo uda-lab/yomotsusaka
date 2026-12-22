@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from yomotsusaka.execution_gateway import ExecutionScope
+    from yomotsusaka.span_proposer import SpanProposer
 
 from pydantic import (
     BaseModel,
@@ -63,6 +64,7 @@ from yomotsusaka.schemas import (
 )
 from yomotsusaka.search_gateway import SearchGateway
 from yomotsusaka.tenant import TenantScope
+from yomotsusaka.validator import ValidationError as ManifestValidationError, Validator
 
 logger = logging.getLogger(__name__)
 
@@ -882,6 +884,13 @@ def process_document_request(
     ``vault_root`` is internally wrapped as :meth:`TenantScope.local`.
     """
     effective_tenant = _resolve_tenant(tenant, vault_root)
+    return _process_document(request, effective_tenant)
+
+
+def _process_document(
+    request: ProcessRequest, tenant: TenantScope, *, proposer: SpanProposer | None = None
+) -> ProcessResponse:
+    """Keep trusted proposer injection outside the public request schema."""
     # Boundary-side validation mirrors the kernel guard. If the kernel
     # tightens or relaxes _validate_doc_id, this call surfaces the
     # difference here (build_locator raises ValueError) instead of leaving
@@ -895,9 +904,48 @@ def process_document_request(
         doc_id=request.doc_id,
         raw_text=request.raw_text,
         spans=[s.to_internal() for s in request.spans],
-        vault_root=effective_tenant.vault_root,
+        vault_root=tenant.vault_root,
+        proposer=proposer,
     )
     return ProcessResponse(handle=_public_handle_for(handle.doc_id))
+
+
+def _has_artifact(vault_root: Path, doc_id: str) -> bool:
+    """Treat either existing half or uncertain storage as occupied before inference."""
+    for path in _vault_paths(vault_root, doc_id):
+        try:
+            if path.parent.is_symlink():
+                return True
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        return True
+    return False
+
+
+def committed_manifest_for_index(vault_root: Path, doc_id: str) -> DocumentManifest | None:
+    """Read the safe projection only after validating both sides of the commit."""
+    try:
+        build_locator(
+            exposure_class="agent_redacted", artifact_kind="manifest", opaque_id=doc_id
+        )
+        manifest_path, dictionary_path = _vault_paths(vault_root, doc_id)
+        if any(
+            p.parent.is_symlink() or p.is_symlink() or not p.is_file()
+            for p in (manifest_path, dictionary_path)
+        ):
+            return None
+        manifest = DocumentManifest.model_validate_json(manifest_path.read_bytes())
+        values = json.loads(dictionary_path.read_bytes())
+        if manifest.doc_id != doc_id or not isinstance(values, list):
+            return None
+        entries = [PrivateDictEntry.model_validate(value) for value in values]
+        Validator().validate(manifest, entries)
+        return manifest
+    except (OSError, TypeError, ValueError, ManifestValidationError, RecursionError):
+        return None
 
 
 def inspect_request(

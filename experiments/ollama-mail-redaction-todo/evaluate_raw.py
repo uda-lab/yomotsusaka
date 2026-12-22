@@ -4,8 +4,8 @@ import json
 
 from synthetic import build
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate, private_only
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, evaluate, private_only
+from yomotsusaka.schemas import EntityKind, Todo
 from yomotsusaka.span_proposer import DeterministicSpanProposer
 
 PRIVATE = {
@@ -17,15 +17,17 @@ PRIVATE = {
 }
 
 
-def fixed_subset() -> list[Case]:
-    """Take the first two documents per stratum in frozen generation order."""
+def fixed_subset(*, independent: bool = False) -> list[Case]:
+    """Within each stratum use 1–2 for development and 3–14 for held-out scoring."""
+    first, count = (2, 12) if independent else (0, 2)
     quota: dict[str, int] = {}
     cases = []
     for item in build(include_roles=True).values():
         group = item["group"]
-        if quota.get(group, 0) == 2:
+        index = quota.get(group, 0)
+        quota[group] = index + 1
+        if not first <= index < first + count:
             continue
-        quota[group] = quota.get(group, 0) + 1
         offset = 0
         gold = []
         for key, text in item["parts"]:
@@ -42,7 +44,7 @@ def fixed_subset() -> list[Case]:
             "".join(text for _, text in item["parts"]),
             tuple(gold), Todo(item["state"], tuple(item["actions"])),
         ))
-    assert len(quota) == 16 and len(cases) == 32
+    assert len(quota) == 16 and len(cases) == 16 * count
     return cases
 
 

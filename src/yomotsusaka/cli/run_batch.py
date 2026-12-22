@@ -35,6 +35,10 @@ from pathlib import Path
 
 from yomotsusaka.batch_runner import BatchRunner, BatchSummary
 from yomotsusaka.facade import LocalFacade
+from yomotsusaka.inference_backend import InferenceBackendError
+from yomotsusaka.local_mail import LocalMailProposer, MailHold, process_pending_todo
+from yomotsusaka.ollama_backend import OllamaBackend
+from yomotsusaka.schemas import DocumentManifest
 from yomotsusaka.tenant import TenantScope
 
 
@@ -82,6 +86,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Always exit zero even if some documents failed.",
     )
+    parser.add_argument(
+        "--engine", choices=("deterministic", "ollama"), default="deterministic",
+        help="Keep existing deterministic processing, or explicitly opt into local Ollama.",
+    )
     return parser
 
 
@@ -125,13 +133,26 @@ def main(argv: list[str] | None = None) -> int:
 
     inbox: Path = args.inbox_dir
     vault_root: Path = args.vault_root
+    local = args.engine == "ollama"
 
     if not inbox.exists():
-        sys.stderr.write(f"error: inbox directory does not exist: {inbox}\n")
+        detail = "" if local else f": {inbox}"
+        sys.stderr.write(f"error: inbox directory does not exist{detail}\n")
         return 1
     if not inbox.is_dir():
-        sys.stderr.write(f"error: inbox is not a directory: {inbox}\n")
+        detail = "" if local else f": {inbox}"
+        sys.stderr.write(f"error: inbox is not a directory{detail}\n")
         return 1
+
+    if local:
+        source_root, storage_root = inbox.resolve(), vault_root.resolve()
+        if (
+            source_root == storage_root
+            or source_root in storage_root.parents
+            or storage_root in source_root.parents
+        ):
+            sys.stderr.write("error: local inbox and vault must not overlap\n")
+            return 1
 
     # Probe vault-root writability up front so an unwritable vault produces
     # a clean diagnostic instead of a half-processed batch. ``mkdir`` is
@@ -140,10 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         vault_root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        sys.stderr.write(
-            f"error: vault root not writable ({vault_root}): "
-            f"{type(exc).__name__}\n"
-        )
+        detail = "" if local else f" ({vault_root})"
+        sys.stderr.write(f"error: vault root not writable{detail}: {type(exc).__name__}\n")
         return 1
 
     try:
@@ -151,15 +170,41 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, TypeError) as exc:
         # TenantScope rejects malformed tenant ids; surface the rejection
         # without echoing internal state.
-        sys.stderr.write(f"error: {exc}\n")
+        sys.stderr.write("error: invalid vault or tenant\n" if local else f"error: {exc}\n")
         return 1
 
-    runner = BatchRunner(facade=facade)
+    todo_ready, todo_held = 0, 0
+    if local:
+        backend = OllamaBackend()
+
+        def on_redacted(manifest: DocumentManifest) -> None:
+            nonlocal todo_ready, todo_held
+            try:
+                task = process_pending_todo(backend, vault_root, manifest)
+                if task is None:
+                    return
+                if task.state != "hold":
+                    todo_ready += 1
+                    return
+                reason = "model_hold"
+            except (InferenceBackendError, MailHold) as exc:
+                reason = exc.reason
+            except OSError:
+                reason = "todo_storage"
+            todo_held += 1
+            sys.stderr.write(f"local todo held for {manifest.doc_id}: {reason}\n")
+
+        runner = BatchRunner(
+            facade=facade, proposer=LocalMailProposer(backend),
+            resume_committed=True, on_redacted=on_redacted,
+        )
+    else:
+        runner = BatchRunner(facade=facade)
 
     try:
         summary = runner.run_directory(inbox)
     except (FileNotFoundError, NotADirectoryError) as exc:
-        sys.stderr.write(f"error: {exc}\n")
+        sys.stderr.write("error: inbox unavailable\n" if local else f"error: {exc}\n")
         return 1
     except Exception as exc:  # pragma: no cover - defensive
         # The runner already swallows per-document failures; any exception
@@ -170,6 +215,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     _emit_summary(summary)
+    if local:
+        sys.stdout.write(f"local todo_ready={todo_ready} todo_held={todo_held}\n")
+        if not summary.index_persisted:
+            sys.stderr.write("error: index snapshot failed; retry to restore committed items\n")
+            return 1
 
     if args.fail_on_error and summary.failed_count > 0:
         return 2

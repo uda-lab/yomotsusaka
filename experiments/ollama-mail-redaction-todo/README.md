@@ -69,3 +69,101 @@ Git 管理対象は実行コード、採点器、人工データ生成器、プ�
 形式不正は `todo.unavailable` です。矛盾を正しく保留した場合は従来の
 分類指標 `joint_exact` に含みますが、処理完了の指標 `joint_ready_exact`
 には含めません。どちらも分母は全入力で、種別の正誤は別集計です。
+
+## 明示選択の Yomotsusaka ローカルバッチ（人工検証）
+
+リポジトリのルートで、作業用の人工 inbox と試験用 vault を指定します。
+既定の決定論経路や既存引数は変わりません。cfg を毎回変更する必要はありません。
+
+    uv run python -m yomotsusaka.cli.run_batch /path/to/synthetic-inbox \
+      --vault-root /path/to/test-vault --engine ollama
+
+選択時だけ localhost の Ollama と取得済み Muse Glimmer 1.5 30B を使います。digest
+の一致を確認し、取得・自動切替・外部送信はしません。モデルが引用した箇所を
+未分割本文で照合してから区間を作ります。同じ私的な値はすべての出現箇所を
+伏せ、日時と重なる部分は別集計します。構造化応答の `redact` は空配列を
+許しません。`clear` は空配列かつ明示的な公開連絡先・物品番号などの根拠を
+確認できた場合だけ受理します。残存する私的な欄・未確認トークン、部分引用、
+不明・矛盾・通信失敗・文脈予算超過は安全な理由コードで保留します。
+これらの検査は拒否専用です。見逃した個人情報を規則で補完しません。
+
+ToDo は伏字済み投影だけから抽出し、状態・行為コードに限定して扱います。
+完了した ToDo は投影のハッシュとともに vault の `todos/` に原子的に保存し、
+manifest・検索項目には加えません。保留・保存失敗分は次回、元の入力が
+なくても検証済みの投影だけから再試行します。`todo_ready` は今回の新規完了数、
+`todo_held` は今回未完了の件数です。全件が復旧対象から外れたときは既存の
+索引も空にします。この入口は人工検証用です。実メールの品質や完全な伏字は保証しません。
+
+接続回復後は同じ入口で再試行できます。同じ相対ファイル名は同じ文書として
+扱うので、新しい入力は別名で置きます。完了済み文書は再コミットせず、既存
+manifest を使って索引を再構築します。保存途中の不完全な組を勝手に索引へ
+出さないため、既存データの不整合は担当者が確認してください。戻すときは
+決定論経路を明示選択し、保留文書を自動投入しません。
+
+
+## 未分割本文の実機比較
+
+依存関係の準備後、リポジトリのルートから、変更のないコミットと空き状態の
+Ollama で実行します。出力先は既存の親ディレクトリの下、リポジトリ外の
+新しいディレクトリです。各コマンドは直列で実行します。
+
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split dev --output /path/to/muse-dev
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model gemma --split dev --output /path/to/gemma-dev
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split independent --output /path/to/muse-independent
+
+Gemma 4 26B は比較実験専用です。同じ JSON スキーマ、プロンプト、temperature=0、
+seed=19、num_ctx=8192、think=false、候補・ToDo ともに上限1024トークンで比較します。
+固定生成器の各構成の1〜2通目を開発用32通、3〜14通目を未使用の評価用192通とし、
+ハッシュを照合します。後者の結果を使って条件を選び直すと独立評価になりません。
+両集合のテンプレートは共通です。
+
+実行前に `manifest.json`、各通の終了時に `case-*.json`、完走時に
+`summary.json` を保存します。中断時は同一条件で `--resume` を付けて再開します。
+本文や自由記述の応答は保存しません。集計は採点器で座標・分類を再生して照合します。
+候補保留は全件、漏れと過剰はそれぞれ受理集合、ToDo は既知の漏れを除いた試行集合、
+joint は全件が分母です。通過集合が違うモデル間では、各率に加え両方が受理した
+同じ文書の比較も確認します。推論時間はモデルロードとローカル通信を含みます。
+
+同じ環境での CLI 実機検収には、次の人工入力専用の試験を使えます。
+
+    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --split dev --output /path/to/muse-cli
+    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --split transfer --output /path/to/muse-transfer-cli
+
+開発集合の固定6通または別表現族の先頭16通に文脈予算超過の対照を加え、通常の `run_batch` を
+別プロセスで起動します。保存した投影・検索・通常権限の復元拒否と監査を検査し、
+この試験が新規作成した索引を除去して再構築・再検索を確認します。
+生成した inbox と試験用 vault は実行ディレクトリだけに残ります。
+
+### 位置だけの採点と公開可否
+
+    uv run pytest tests/eval/test_mail_locator.py
+
+文脈付き引用の対照は、前後の文脈を含む完全一致が一意の場合だけ値の区間を
+返し、同じ表記の日時を残します。位置採点では正解でも、既存の Validator は
+辞書値と同じ文字列が投影に残ると拒否します。この対照はオフライン試験専用で、
+実際のバッチでは私的な値の全出現を伏せます。日時の巻き添えは
+`dates_masked_chars` で確認できます。
+
+### 別の表現を使った独立評価
+
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split transfer --output /path/to/muse-transfer
+
+`transfer_cases.py` は別の欄名・文面を使った8構成×8用件の64通です。従来の
+生成器を呼ばず、入力の同一性を別に照合します。未使用192通とは別に集計し、
+どちらの結果もプロンプトや拒否条件の調整には使いません。
+
+再試行検査では、この試験内の完了記録を1件退避して空の inbox から再実行し、
+他の完了記録と manifest の更新時刻が変わらないことを確認します。次に、この
+試験内の manifest 群を一時退避し、辞書だけの全件拒否後に新しいプロセスから
+読める索引が空であることを検査します。最後に退避した manifest を戻し、
+同じ CLI で再構築した検索を確認します。運用 vault は指定できません。
+
+同一コミット・同一分割・同一条件で両モデルを実行した後は、推論なしで
+両方の保存結果を再採点し、全件・共通受理集合・共通 ToDo 試行集合を比較できます。
+
+    uv run python experiments/ollama-mail-redaction-todo/compare_raw.py --muse /path/to/muse-dev --gemma /path/to/gemma-dev
+
+比較の `guard_control` は推論完了後だけに行う検査です。正解の私的な値と
+種別を引用した応答を採点側で構成し、モデルを呼ばずに候補検査と Validator を
+通します。正しい引用でも止まる件数と、同じ文書・同じ理由で実測でも止まった
+件数を示します。保留時の実際のモデル出力が正しかったかは判定できません。

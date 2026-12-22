@@ -3,8 +3,8 @@
 from dataclasses import replace
 from pathlib import Path
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, evaluate
+from yomotsusaka.schemas import EntityKind, Todo
 
 EXPERIMENT = Path(__file__).resolve().parents[2] / "experiments/ollama-mail-redaction-todo"
 
