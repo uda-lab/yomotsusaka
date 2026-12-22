@@ -92,25 +92,44 @@ def _response(raw: str, schema: dict) -> dict:
 # Veto only. These checks never add a model-missed candidate or turn a hold
 # into an acceptance. A clear response needs corroborating public context.
 _PUBLIC_CONTACT = re.compile(
-    r"(?:(?:[一-龯ァ-ヶー]{1,20}の)?(?:公開|共用)の?(?:問い合わせ|問合せ)?"
+    r"(?:(?:[一-龯ァ-ヶー]{0,16}(?:団体|チーム|事務局|委員会|センター|部|課|室|館)の)?"
+    r"(?:公開|共用)の?(?:問い合わせ|問合せ)?"
     r"(?:メール(?:アドレス)?|連絡先|窓口|宛先)|(?:誰でも利用できる)?総合案内の宛先|"
     r"(?:public|shared) (?:contact|email|mailbox))", re.I
 )
 _PUBLIC_ASSET = re.compile(
-    r"(?:一般公開の)?(?:展示品|備品|物品|機材)(?:管理用の備品)?(?:番号|コード|記号)|"
-    r"(?:[一-龯ァ-ヶー]{1,20}の)?版番号|(?:public|inventory) (?:code|number)", re.I
+    # Require an object, its relation to the code and the code's role to
+    # account for the entire label. An object mentioned in passing is insufficient.
+    r"(?:(?:(?:一般)?公開|共用|(?:貸出|貸し出し|展示|閲覧)用)の?)?"
+    r"(?:展示品|備品|物品|機材|機器|器材|什器|設備)"
+    r"(?:管理用の備品|の?(?:資産|分類|管理|識別|整理))?(?:番号|コード|記号)|"
+    r"(?:(?:パンフレット|文書|資料|冊子)の)?版番号|"
+    r"(?:public|inventory) (?:code|number)", re.I
 )
 _NEGATED = re.compile(
     r"非|未|不可|禁止|しない|ではな|でない|除外|不明|限定|停止|中止|取り消|取消|"
     r"not|never|non[- ]|unshared|unpublished|internal", re.I
 )
 _PRIVATE = re.compile(
-    r"氏名|姓名|名前|本人.*(?:番号|ID|コード|連絡先)|個人|私用|私的|非公開|学籍|社員番号|会員|照会番号|"
+    r"氏名|姓名|名前|宛名|別名|本人.*(?:番号|ID|コード|連絡先|符号|識別)|"
+    r"個人|私用|私的|学籍|社員番号|会員|照会番号|社外秘|内部限定|外部非開示|"
+    r"(?:未|非)(?:公開|共[用有])|(?:公開|共[用有])(?:禁止|不可|しな|しません|厳禁)|"
     r"(?<![a-z])ID(?![a-z])|電話番号|住所[：:=＝]|private|personal|student.?id|password", re.I
 )
 _TOKEN = re.compile(r"[@＠]|(?=[A-Za-z0-9_./+-]*[0-9])[A-Za-z0-9_./+-]{6,}|[0-9０-９]{5,}")
-_FIELD_NAME = re.compile(r"氏名|姓名|名前|番号|アドレス|メール(?:アドレス)?|ハンドル名|アカウント|ID|コード|連絡先")
-_SEPARATOR = re.compile(r"[：:=＝]|は")
+_FIELD_NAME = re.compile(
+    r"氏名|姓名|名前|宛名|別名|番号|符号|記号|アドレス|メール(?:アドレス)?|"
+    r"ハンドル名|アカウント|(?<![a-z])ID(?![a-z])|コード|連絡先", re.I
+)
+_LABEL_END = re.compile(
+    rf"(?:{_FIELD_NAME.pattern})(?:の?欄|（[一-龯]{{1,8}}[者員生]）)?$", re.I
+)
+# A slash inside a code or date, and a colon inside a clock, are data.
+_ASSIGNMENT = re.compile(r"(?<!\d)[:：]|[:：](?!\d)|[=＝→⇒]|\s+[/／]\s+")
+_SEPARATOR = re.compile(_ASSIGNMENT.pattern + r"|は")
+_HEADER = re.compile(r"^(?:参考欄|転記|前便より抜粋)[：:]\s*")
+_SCHEDULE = re.compile(r"(?:時刻|日時|予定|締め?切り?|開催日|開始|終了|日程|開場|閉場)$")
+_DATE = re.compile(r"\d{1,2}(?:[:：/]\d{1,2}|時\d{1,2}分)")
 _CONTACT = re.compile(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_/-]*[0-9][A-Za-z0-9_/-]*")
 _MARK = "\x00"
@@ -123,22 +142,16 @@ def _check_residual(text: str, spans: list[Span]) -> None:
     for span in reversed(spans):
         residual = residual[:span.start] + _MARK + residual[span.end:]
     public = False
-    for field in re.split(r"[。！？、，,\n;；]|\.\s+", residual):
-        if not field.strip():
+    for clause in re.split(r"[。！？、，,\n;；]|\.\s+", residual):
+        field = _HEADER.sub("", clause.strip())
+        if not field:
             continue
         parts = _SEPARATOR.split(field)
         value = parts[-1].strip().removesuffix("です").strip().removesuffix(".")
         label = parts[-2].strip() if len(parts) > 1 else ""
         context = " ".join(parts[:-1])
-        # A trailing mask only provides evidence about its own field. Reject
-        # earlier assignments if their boundaries cannot be verified.
         if (
-            any(_PRIVATE.search(part) or "番号" in part for part in parts[:-2])
-            or len(_FIELD_NAME.findall(label)) > 1
-        ):
-            raise MailHold("ambiguous_fields")
-        if (
-            not _PRIVATE.search(field) and not _NEGATED.search(context)
+            len(parts) == 2 and not _PRIVATE.search(field) and not _NEGATED.search(context)
             and not _TOKEN.search(context)
             and (
                 (_PUBLIC_CONTACT.fullmatch(label) and _CONTACT.fullmatch(value))
@@ -146,9 +159,26 @@ def _check_residual(text: str, spans: list[Span]) -> None:
             )
         ):
             public = True
-        elif _PRIVATE.search(field) or "番号" in field:
-            if not label or value != _MARK or _TOKEN.search(context):
+            continue
+        # A mask accounts for exactly one complete value, never an earlier
+        # assignment, a partial name, or another field on the same line.
+        if (
+            any(_PRIVATE.search(part) or _FIELD_NAME.search(part) for part in parts[:-2])
+            or len(_FIELD_NAME.findall(label)) > 1
+            or (len(parts) > 2 and _ASSIGNMENT.search(field))
+        ):
+            raise MailHold("ambiguous_fields")
+        if _PRIVATE.search(field) or _LABEL_END.search(label) or "番号" in field:
+            if (
+                not label or value != _MARK or _TOKEN.search(context)
+                or (_FIELD_NAME.search(label) and not _LABEL_END.search(label))
+            ):
                 raise MailHold("private_residual")
+        elif _ASSIGNMENT.search(field) or (label and _DATE.fullmatch(value)):
+            if not label or _TOKEN.search(context) or not (
+                value == _MARK or (_SCHEDULE.search(label) and _DATE.fullmatch(value))
+            ):
+                raise MailHold("unverified_field")
         elif _TOKEN.search(field):
             raise MailHold("unverified_token")
     if not spans and not public:
