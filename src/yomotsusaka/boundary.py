@@ -910,6 +910,21 @@ def _process_document(
     return ProcessResponse(handle=_public_handle_for(handle.doc_id))
 
 
+def _has_artifact(vault_root: Path, doc_id: str) -> bool:
+    """Treat either existing half or uncertain storage as occupied before inference."""
+    for path in _vault_paths(vault_root, doc_id):
+        try:
+            if path.parent.is_symlink():
+                return True
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        return True
+    return False
+
+
 def committed_manifest_for_index(vault_root: Path, doc_id: str) -> DocumentManifest | None:
     """Read the safe projection only after validating both sides of the commit."""
     try:
@@ -917,7 +932,10 @@ def committed_manifest_for_index(vault_root: Path, doc_id: str) -> DocumentManif
             exposure_class="agent_redacted", artifact_kind="manifest", opaque_id=doc_id
         )
         manifest_path, dictionary_path = _vault_paths(vault_root, doc_id)
-        if any(p.is_symlink() or not p.is_file() for p in (manifest_path, dictionary_path)):
+        if any(
+            p.parent.is_symlink() or p.is_symlink() or not p.is_file()
+            for p in (manifest_path, dictionary_path)
+        ):
             return None
         manifest = DocumentManifest.model_validate_json(manifest_path.read_bytes())
         values = json.loads(dictionary_path.read_bytes())

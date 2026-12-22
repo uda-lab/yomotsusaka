@@ -43,7 +43,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from yomotsusaka.batch_queue import BatchQueue
-from yomotsusaka.boundary import ProcessRequest, SpanSpec, committed_manifest_for_index
+from yomotsusaka.boundary import (
+    ProcessRequest,
+    SpanSpec,
+    _has_artifact,
+    committed_manifest_for_index,
+)
 from yomotsusaka.facade import LocalFacade
 from yomotsusaka.inference_backend import InferenceBackendError
 from yomotsusaka.local_mail import LocalMailProposer, MailHold
@@ -252,7 +257,9 @@ class BatchRunner:
             for existing_id in (doc_id, legacy_id):
                 if existing_id in self._committed:
                     return self._committed[existing_id]
-                if existing_id in self._incomplete:
+                if existing_id in self._incomplete or _has_artifact(
+                    self._facade.vault_root, existing_id
+                ):
                     logger.warning("batch_runner: incomplete existing artifact for %s", doc_id)
                     return None
         safe_ref = doc_id if self._resume_committed else path

@@ -92,7 +92,19 @@ def _response(raw: str, schema: dict) -> dict:
 
 # Veto only. These checks never add a model-missed candidate or turn a hold
 # into an acceptance. A clear response needs corroborating public context.
-_PUBLIC = re.compile(r"公開|共用|代表窓口|総合案内|備品|物品|版番号|public|shared", re.I)
+_PUBLIC_CONTACT = re.compile(
+    r"(?:(?:[一-龯ァ-ヶー]{1,20}の)?(?:公開|共用)の?(?:問い合わせ|問合せ)?"
+    r"(?:メール(?:アドレス)?|連絡先|窓口|宛先)|(?:誰でも利用できる)?総合案内の宛先|"
+    r"(?:public|shared) (?:contact|email|mailbox))", re.I
+)
+_PUBLIC_ASSET = re.compile(
+    r"(?:一般公開の)?(?:展示品|備品|物品|機材)(?:管理用の備品)?(?:番号|コード|記号)|"
+    r"(?:[一-龯ァ-ヶー]{1,20}の)?版番号|(?:public|inventory) (?:code|number)", re.I
+)
+_NEGATED = re.compile(
+    r"非|未|不可|禁止|しない|ではな|でない|除外|不明|限定|停止|中止|取り消|取消|"
+    r"not|never|non[- ]|unshared|unpublished|internal", re.I
+)
 _PRIVATE = re.compile(
     r"氏名|姓名|名前|本人.*(?:番号|ID|コード|連絡先)|個人|私用|私的|非公開|学籍|社員番号|会員|照会番号|"
     r"(?<![a-z])ID(?![a-z])|電話番号|住所[：:=＝]|private|personal|student.?id|password", re.I
@@ -116,15 +128,20 @@ def _check_residual(text: str, spans: list[Span]) -> None:
             continue
         parts = _SEPARATOR.split(field)
         value = parts[-1].strip().removesuffix("です").strip().removesuffix(".")
-        if _PRIVATE.search(field) or ("番号" in field and not _PUBLIC.search(field)):
-            if len(parts) < 2 or value != _MARK or _TOKEN.search("".join(parts[:-1])):
-                raise MailHold("private_residual")
-        elif (
-            len(parts) > 1 and _PUBLIC.search(parts[-2])
-            and not _TOKEN.search("".join(parts[:-1]))
-            and (_CONTACT.fullmatch(value) or _CODE.fullmatch(value))
+        label = parts[-2].strip() if len(parts) > 1 else ""
+        context = " ".join(parts[:-1])
+        if (
+            not _PRIVATE.search(field) and not _NEGATED.search(context)
+            and not _TOKEN.search(context)
+            and (
+                (_PUBLIC_CONTACT.fullmatch(label) and _CONTACT.fullmatch(value))
+                or (_PUBLIC_ASSET.fullmatch(label) and _CODE.fullmatch(value))
+            )
         ):
             public = True
+        elif _PRIVATE.search(field) or "番号" in field:
+            if not label or value != _MARK or _TOKEN.search(context):
+                raise MailHold("private_residual")
         elif _TOKEN.search(field):
             raise MailHold("unverified_token")
     if not spans and not public:

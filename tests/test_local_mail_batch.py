@@ -295,3 +295,35 @@ def test_diagnostic_does_not_echo_or_accept_model_text(tmp_path, monkeypatch, ca
     assert "private_residual" in caplog.text
     assert VALUE not in caplog.text
     assert not (vault / "manifests").exists()
+
+
+@pytest.mark.parametrize("label", [
+    "非共用の連絡先は", "not public contact: ", "備品担当の連絡先は",
+    "未公開の窓口は", "公開しないメール：", "publicity contact: ", "共有不可の窓口：",
+])
+def test_clear_must_not_publish_negated_or_unrelated_contacts(
+    tmp_path, monkeypatch, caplog, label
+):
+    inbox, vault = input_one(tmp_path)
+    address = "box@example.invalid"
+    next(inbox.iterdir()).write_text(f"{label}{address}。")
+    sent = stub_backend(monkeypatch, candidate='{"decision":"clear","values":[]}')
+    assert run_local(inbox, vault) == 2
+    assert len(sent) == 1
+    assert address not in caplog.text
+    assert not (vault / "manifests").exists()
+    assert SearchGateway().load(vault) == 0
+
+
+def test_dictionary_without_manifest_never_restarts_inference(tmp_path, monkeypatch):
+    inbox, vault = input_one(tmp_path)
+    sent = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    next((vault / "manifests").glob("*.json")).unlink()
+    dictionary = next((vault / "private").glob("*.json"))
+    stamp = dictionary.stat().st_mtime_ns
+    assert run_local(inbox, vault) == 2
+    assert len(sent) == 2
+    assert dictionary.stat().st_mtime_ns == stamp
+    assert not list((vault / "manifests").glob("*.json"))
+    assert SearchGateway().load(vault) == 0
