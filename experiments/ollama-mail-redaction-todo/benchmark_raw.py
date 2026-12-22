@@ -16,7 +16,7 @@ from evaluate_raw import fixed_subset
 from synthetic import SEED
 from transfer_cases import TRANSFER_SEED, transfer_cases
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate, private_only
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, evaluate, private_only
 from yomotsusaka.inference_backend import InferenceBackendError
 from yomotsusaka.local_mail import (
     CANDIDATE_TOKENS,
@@ -26,7 +26,7 @@ from yomotsusaka.local_mail import (
     extract_todo,
 )
 from yomotsusaka.ollama_backend import MUSE, OPTIONS, Model, OllamaBackend
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.schemas import EntityKind, Todo
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = {

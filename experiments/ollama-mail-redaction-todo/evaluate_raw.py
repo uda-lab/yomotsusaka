@@ -4,8 +4,8 @@ import json
 
 from synthetic import build
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate, private_only
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, evaluate, private_only
+from yomotsusaka.schemas import EntityKind, Todo
 from yomotsusaka.span_proposer import DeterministicSpanProposer
 
 PRIVATE = {

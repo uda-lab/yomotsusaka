@@ -9,10 +9,9 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from yomotsusaka.eval.mail_quality import Todo
 from yomotsusaka.inference_backend import StructuredInferenceBackend
 from yomotsusaka.redactor import Span
-from yomotsusaka.schemas import DocumentManifest, EntityKind
+from yomotsusaka.schemas import DocumentManifest, EntityKind, Todo
 from yomotsusaka.span_proposer import InferenceBackedSpanProposer, SpanProposerError
 
 CANDIDATE_TOKENS = 1024

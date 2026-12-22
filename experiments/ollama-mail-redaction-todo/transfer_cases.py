@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import random
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role
+from yomotsusaka.schemas import EntityKind, Todo
 
 TRANSFER_SEED = 712909
 # Eight sets of fields crossed with eight requests. No source text or templates

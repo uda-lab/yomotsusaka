@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role
 from yomotsusaka.inference_backend import InferenceBackendError
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.schemas import EntityKind, Todo
 
 
 @pytest.fixture

@@ -4,10 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from yomotsusaka.eval.mail_quality import Candidate, Case, Role, Todo, evaluate, private_only
+from yomotsusaka.eval.mail_quality import Candidate, Case, Role, evaluate, private_only
 from yomotsusaka.local_mail import LocalMailProposer, MailHold
 from yomotsusaka.redactor import Span, redact
-from yomotsusaka.schemas import DocumentManifest, EntityKind
+from yomotsusaka.schemas import DocumentManifest, EntityKind, Todo
 from yomotsusaka.validator import ValidationError, Validator
 
 
