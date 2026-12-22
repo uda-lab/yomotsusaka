@@ -132,3 +132,21 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 別プロセスで起動します。保存した投影・検索・通常権限の復元拒否と監査を検査し、
 この試験が新規作成した索引だけを除去して再構築・再検索を確認します。
 生成した inbox と試験用 vault は実行ディレクトリだけに残ります。
+
+### 位置だけの採点と公開可否
+
+    uv run pytest tests/eval/test_mail_locator.py
+
+文脈付き引用の対照は、前後の文脈を含む完全一致が一意の場合だけ値の区間を
+返し、同じ表記の日時を残します。位置採点では正解でも、既存の Validator は
+辞書値と同じ文字列が投影に残ると拒否します。この対照はオフライン試験専用で、
+実際のバッチでは私的な値の全出現を伏せます。日時の巻き添えは
+`dates_masked_chars` で確認できます。
+
+### 別の表現を使った独立評価
+
+    uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split transfer --output /path/to/muse-transfer
+
+`transfer_cases.py` は別の欄名・文面を使った8構成×8用件の64通です。従来の
+生成器を呼ばず、入力の同一性を別に照合します。未使用192通とは別に集計し、
+どちらの結果もプロンプトや拒否条件の調整には使いません。
