@@ -63,6 +63,7 @@ from yomotsusaka.schemas import (
 )
 from yomotsusaka.search_gateway import SearchGateway
 from yomotsusaka.tenant import TenantScope
+from yomotsusaka.validator import ValidationError as ManifestValidationError, Validator
 
 logger = logging.getLogger(__name__)
 
@@ -913,11 +914,10 @@ def committed_manifest_for_index(vault_root: Path, doc_id: str) -> DocumentManif
         values = json.loads(dictionary_path.read_bytes())
         if manifest.doc_id != doc_id or not isinstance(values, list):
             return None
-        keys = {(e.key, e.kind) for e in map(PrivateDictEntry.model_validate, values)}
-        if keys != {(e.redacted_key, e.kind) for e in manifest.entities}:
-            return None
+        entries = [PrivateDictEntry.model_validate(value) for value in values]
+        Validator().validate(manifest, entries)
         return manifest
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, ManifestValidationError, RecursionError):
         return None
 
 

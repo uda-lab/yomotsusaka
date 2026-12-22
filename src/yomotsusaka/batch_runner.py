@@ -199,13 +199,14 @@ class BatchRunner:
         self._queue = BatchQueue()
         self._resume_committed = resume_committed
         self._on_redacted = on_redacted
-        self._recovery_loaded = False
         self._committed: dict[str, DocumentManifest] = {}
         self._incomplete: set[str] = set()
 
     def _restore_committed(self) -> None:
-        if self._recovery_loaded:
-            return
+        # Each run is a complete rebuild, including repeated use of one runner.
+        self._committed.clear()
+        self._incomplete.clear()
+        self._facade.gateway.clear_index()
         root = self._facade.vault_root
         for path in sorted((root / "manifests").glob("*.json")):
             found = committed_manifest_for_index(root, path.stem)
@@ -214,7 +215,8 @@ class BatchRunner:
             else:
                 self._facade.gateway.index(found)
                 self._committed[found.doc_id] = found
-        self._recovery_loaded = True
+                if self._on_redacted and re.fullmatch(r"local-[0-9a-f]{64}", found.doc_id):
+                    self._on_redacted(found)
         if self._incomplete:
             logger.warning("batch_runner: incomplete artifacts=%d", len(self._incomplete))
 
@@ -408,7 +410,10 @@ class BatchRunner:
         # mirror is missing.
         index_persisted = True
         try:
-            if not self._resume_committed or manifests or self._committed:
+            if (
+                not self._resume_committed or self._committed
+                or self._facade.gateway.has_snapshot(self._facade.vault_root)
+            ):
                 self._facade.gateway.snapshot(self._facade.vault_root)
         except OSError:
             # Count-only log: never echo the vault path or any manifest

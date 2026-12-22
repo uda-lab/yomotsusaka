@@ -363,6 +363,14 @@ class SearchGateway:
     # JSONL snapshot / load (issue #78)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def has_snapshot(vault_root: Path) -> bool:
+        return (vault_root / _INDEX_SUBDIR / _INDEX_FILENAME).exists()
+
+    def clear_index(self) -> None:
+        """Discard previously loaded projections before rebuilding from validated commits."""
+        self._manifests.clear()
+
     def snapshot(self, vault_root: Path) -> Path:
         """Persist every indexed manifest to ``<vault_root>/index/manifests.jsonl``.
 

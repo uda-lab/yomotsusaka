@@ -36,6 +36,8 @@ def stub_backend(monkeypatch, *, candidate=None, task=None):
         if max_tokens == 256:
             assert VALUE not in prompt
             assert "<ID_NUMBER_" in prompt
+            if isinstance(task, Exception):
+                raise task
             return task or '{"state":"action","actions":["check"]}'
         return candidate if candidate is not None else json.dumps(
             [{"value": VALUE, "kind": "ID_NUMBER"}]
@@ -176,3 +178,89 @@ def test_incomplete_prior_commit_is_held_without_reinference(tmp_path, monkeypat
     assert run_local(inbox, vault) == 2
     assert "committed=0 failed=1" in capsys.readouterr().out
     assert dictionary.read_bytes() == b"broken"
+
+
+@pytest.mark.parametrize("failure", [
+    '{"state":"hold","actions":[]}', 'invalid',
+    InferenceBackendError("private diagnostic", reason="ollama_timeout"),
+])
+def test_retry_todo_from_committed_projection_only(tmp_path, monkeypatch, capsys, failure):
+    inbox, vault = input_one(tmp_path)
+    sent = stub_backend(monkeypatch, task=failure)
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=0 todo_held=1" in capsys.readouterr().out
+    files = [next((vault / part).glob("*.json")) for part in ("manifests", "private")]
+    original = [f.stat().st_mtime_ns for f in files]
+    # Recovery does not depend on retaining the private inbox.
+    next(inbox.iterdir()).unlink()
+    second = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert second == [sent[1]]
+    assert "todo_ready=1 todo_held=0" in capsys.readouterr().out
+    result = json.loads(next((vault / "todos").glob("*.json")).read_text())
+    assert result["task"] == {"state": "action", "actions": ["check"]}
+    assert VALUE not in str(result)
+    assert run_local(inbox, vault) == 0
+    assert len(second) == 1
+    assert [f.stat().st_mtime_ns for f in files] == original
+
+
+@pytest.mark.parametrize("damage", ["corrupt", "missing", "missing_manifest"])
+def test_rejected_snapshot_cannot_resurface(tmp_path, monkeypatch, damage):
+    inbox, vault = input_one(tmp_path)
+    sent = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert SearchGateway().load(vault) == 1
+    if damage == "missing_manifest":
+        next((vault / "manifests").glob("*.json")).unlink()
+        next(inbox.iterdir()).unlink()
+    else:
+        dictionary = next((vault / "private").glob("*.json"))
+        if damage == "corrupt":
+            dictionary.write_bytes(b"broken")
+        else:
+            dictionary.unlink()
+    assert run_local(inbox, vault) == (0 if damage == "missing_manifest" else 2)
+    assert len(sent) == 2
+    recovered = SearchGateway()
+    assert recovered.load(vault) == 0
+    assert not recovered.search("report")
+
+
+def test_retry_targets_only_pending_committed_local_documents(tmp_path, monkeypatch, capsys):
+    inbox, vault = input_one(tmp_path)
+    (inbox / "second.txt").write_text(next(inbox.iterdir()).read_text())
+    stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=2 todo_held=0" in capsys.readouterr().out
+    first, second = sorted((vault / "todos").glob("*.json"))
+    first.write_text("broken")
+    unaffected = second.stat().st_mtime_ns
+    sent = stub_backend(monkeypatch, task='{"state":"hold","actions":[]}')
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=0 todo_held=1" in capsys.readouterr().out
+    assert len(sent) == 1
+    retry = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert retry == sent
+    assert second.stat().st_mtime_ns == unaffected
+    next((vault / "private").glob("*.json")).unlink()
+    assert run_local(inbox, vault) == 2
+    assert SearchGateway().load(vault) == 1
+    assert len(retry) == 1
+
+
+def test_failed_todo_write_stays_pending_without_losing_index(tmp_path, monkeypatch, capsys):
+    inbox, vault = input_one(tmp_path)
+    vault.mkdir()
+    path = vault / "todos"
+    path.touch()
+    stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=0 todo_held=1" in capsys.readouterr().out
+    assert SearchGateway().load(vault) == 1
+    path.unlink()
+    sent = stub_backend(monkeypatch)
+    assert run_local(inbox, vault) == 0
+    assert "todo_ready=1 todo_held=0" in capsys.readouterr().out
+    assert len(sent) == 1

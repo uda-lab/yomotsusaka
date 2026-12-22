@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from yomotsusaka.eval.mail_quality import Todo
 from yomotsusaka.inference_backend import InferenceBackend
 from yomotsusaka.redactor import Span
-from yomotsusaka.schemas import EntityKind
+from yomotsusaka.schemas import DocumentManifest, EntityKind
 from yomotsusaka.span_proposer import InferenceBackedSpanProposer, SpanProposerError
 
 _KINDS = ", ".join(kind.value for kind in EntityKind)
@@ -67,6 +71,10 @@ def extract_todo(backend: InferenceBackend, redacted_text: str) -> Todo:
         + json.dumps(redacted_text, ensure_ascii=False)
     )
     raw = backend.generate(prompt, max_tokens=256)
+    return _parse_task(raw)
+
+
+def _parse_task(raw: str) -> Todo:
     try:
         task = json.loads(raw)
         if not isinstance(task, dict) or set(task) != {"state", "actions"}:
@@ -82,3 +90,35 @@ def extract_todo(backend: InferenceBackend, redacted_text: str) -> Todo:
         return Todo(state, tuple(sorted(actions)))
     except (TypeError, ValueError, RecursionError):
         raise SpanProposerError("local ToDo response requires review") from None
+
+
+def process_pending_todo(
+    backend: InferenceBackend, vault: Path, manifest: DocumentManifest
+) -> Todo | None:
+    """Only a completed, validated result bound to this projection suppresses retry."""
+    path = vault / "todos" / f"{manifest.doc_id}.json"
+    projection = hashlib.sha256(manifest.redacted_text.encode()).hexdigest()
+    if path.parent.is_symlink() or path.is_symlink():
+        raise OSError("invalid ToDo storage")
+    try:
+        saved = json.loads(path.read_bytes())
+        if (
+            isinstance(saved, dict) and saved.get("projection") == projection
+            and _parse_task(json.dumps(saved.get("task"))).state != "hold"
+        ):
+            return None
+    except (FileNotFoundError, ValueError, SpanProposerError, RecursionError):
+        pass  # Absent or invalid completion remains pending.
+
+    task = extract_todo(backend, manifest.redacted_text)
+    if task.state != "hold":
+        path.parent.mkdir(exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            temporary = Path(tmp.name)
+            try:
+                tmp.write(json.dumps({"projection": projection, "task": asdict(task)}).encode())
+                tmp.close()
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return task
