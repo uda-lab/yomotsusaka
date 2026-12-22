@@ -54,7 +54,7 @@ def test_checkpoint_resume_refuses_changed_config_and_does_not_rerun(bench, tmp_
     output = tmp_path / "run"
     model = Mock()
     model.model = bench.MUSE
-    monkeypatch.setattr(bench, "OllamaBackend", lambda _: model)
+    monkeypatch.setattr(bench, "MeasuredBackend", lambda _: model)
     monkeypatch.setattr(bench, "dataset", lambda _: cases)
     monkeypatch.setattr(bench, "identity", lambda *_: {"test": True})
     hold = '{"decision":"hold","values":[]}'

@@ -33,7 +33,7 @@ def stub_backend(monkeypatch, *, candidate=None, task=None):
 
     def generate(prompt, *, max_tokens=512, schema):
         sent.append(prompt)
-        if max_tokens == 256:
+        if "actions" in schema["properties"]:
             assert VALUE not in prompt
             assert "<ID_NUMBER_" in prompt
             if isinstance(task, Exception):

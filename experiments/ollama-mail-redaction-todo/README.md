@@ -112,7 +112,7 @@ Ollama で実行します。出力先は既存の親ディレクトリの下、�
     uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split independent --output /path/to/muse-independent
 
 Gemma 4 26B は比較実験専用です。同じ JSON スキーマ、プロンプト、temperature=0、
-seed=19、num_ctx=8192、think=false、候補1024・ToDo 256トークンで比較します。
+seed=19、num_ctx=8192、think=false、候補・ToDo ともに上限1024トークンで比較します。
 固定生成器の各構成の1〜2通目を開発用32通、3〜14通目を未使用の評価用192通とし、
 ハッシュを照合します。後者の結果を使って条件を選び直すと独立評価になりません。
 両集合のテンプレートは共通です。

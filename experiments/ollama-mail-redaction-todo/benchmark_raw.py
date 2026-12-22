@@ -43,6 +43,20 @@ INPUTS = {
 }
 
 
+class MeasuredBackend(OllamaBackend):
+    """Count generated tokens even if the response is rejected as truncated."""
+
+    tokens: int | None = None
+
+    def _json(self, method: str, path: str, **kwargs) -> dict:
+        self.tokens = None
+        envelope = super()._json(method, path, **kwargs)
+        count = envelope.get("eval_count")
+        if path == "/api/chat" and type(count) is int and count >= 0:
+            self.tokens = count
+        return envelope
+
+
 def dataset(split: str) -> list[Case]:
     cases = transfer_cases() if split == "transfer" else fixed_subset(independent=split == "independent")
     payload = [
@@ -66,19 +80,21 @@ def write(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
-def predict(case: Case, backend: OllamaBackend) -> dict:
+def predict(case: Case, backend: MeasuredBackend) -> dict:
     """Never attach gold, group identifiers or positions to a model request."""
     row = {}
     proposer = LocalMailProposer(backend)
 
     def measure(stage, call, text):
         t = time.monotonic()
+        backend.tokens = None
         try:
             return call(text)
         except (MailHold, InferenceBackendError) as exc:
             row[stage + "_reason"] = exc.reason
             raise
         finally:
+            row[stage + "_tokens"] = backend.tokens
             row[stage + "_seconds"] = round(time.monotonic() - t, 4)
 
     def propose(raw):
@@ -166,7 +182,7 @@ def run(output: Path, split: str, model: str, *, resume: bool) -> None:
     if output == ROOT or ROOT in output.parents:
         raise ValueError("choose a new directory outside the repository")
     cases = dataset(split)
-    backend = OllamaBackend(MODELS[model])
+    backend = MeasuredBackend(MODELS[model])
     config = identity(backend, split)
     manifest = output / "manifest.json"
     if resume:

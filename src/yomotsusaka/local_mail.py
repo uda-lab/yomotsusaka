@@ -15,7 +15,7 @@ from yomotsusaka.schemas import DocumentManifest, EntityKind, Todo
 from yomotsusaka.span_proposer import InferenceBackedSpanProposer, SpanProposerError
 
 CANDIDATE_TOKENS = 1024
-TODO_TOKENS = 256
+TODO_TOKENS = 1024
 _KINDS = [k.value for k in EntityKind if k is not EntityKind.DATE]
 _STATES = ["action", "conditional", "done", "none", "hold"]
 _ACTIONS = ["check", "reply", "submit", "apply"]
