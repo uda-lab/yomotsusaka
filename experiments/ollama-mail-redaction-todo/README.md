@@ -86,6 +86,10 @@ Git 管理対象は実行コード、採点器、人工データ生成器、プ�
 確認できた場合だけ受理します。残存する私的な欄・未確認トークン、部分引用、
 不明・矛盾・通信失敗・文脈予算超過は安全な理由コードで保留します。
 これらの検査は拒否専用です。見逃した個人情報を規則で補完しません。
+欄と値の境界には矢印や空白に囲まれたスラッシュも使えます。物品コードは
+対象物・用途・番号の役割と値の形を照合します。別の欄の伏字や公開根拠が
+あっても、未検証の割当てや残った私的な欄を検出すれば文書全体を保留します。
+任意の自然文から私的な表現をすべて検出できる仕組みではありません。
 
 ToDo は伏字済み投影だけから抽出し、状態・行為コードに限定して扱います。
 完了した ToDo は投影のハッシュとともに vault の `todos/` に原子的に保存し、
@@ -113,9 +117,9 @@ Ollama で実行します。出力先は既存の親ディレクトリの下、�
 
 Gemma 4 26B は比較実験専用です。同じ JSON スキーマ、プロンプト、temperature=0、
 seed=19、num_ctx=8192、think=false、候補・ToDo ともに上限1024トークンで比較します。
-固定生成器の各構成の1〜2通目を開発用32通、3〜14通目を未使用の評価用192通とし、
-ハッシュを照合します。後者の結果を使って条件を選び直すと独立評価になりません。
-両集合のテンプレートは共通です。
+固定生成器の各構成の1〜2通目を開発用32通、3〜14通目を同族の192通とし、
+ハッシュを照合します。両集合のテンプレートは共通です。分割名の
+`independent` は生成器の抽出位置を表し、候補検査の改善では回帰用に使います。
 
 実行前に `manifest.json`、各通の終了時に `case-*.json`、完走時に
 `summary.json` を保存します。中断時は同一条件で `--resume` を付けて再開します。
@@ -144,13 +148,13 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 実際のバッチでは私的な値の全出現を伏せます。日時の巻き添えは
 `dates_masked_chars` で確認できます。
 
-### 別の表現を使った独立評価
+### 別の表現を使った回帰試験
 
     uv run python experiments/ollama-mail-redaction-todo/benchmark_raw.py --model muse --split transfer --output /path/to/muse-transfer
 
 `transfer_cases.py` は別の欄名・文面を使った8構成×8用件の64通です。従来の
-生成器を呼ばず、入力の同一性を別に照合します。未使用192通とは別に集計し、
-どちらの結果もプロンプトや拒否条件の調整には使いません。
+生成器を呼ばず、入力の同一性を別に照合します。既知の32通・192通とともに
+候補検査の診断と回帰に使います。
 
 再試行検査では、この試験内の完了記録を1件退避して空の inbox から再実行し、
 他の完了記録と manifest の更新時刻が変わらないことを確認します。次に、この
@@ -167,3 +171,38 @@ joint は全件が分母です。通過集合が違うモデル間では、各�
 種別を引用した応答を採点側で構成し、モデルを呼ばずに候補検査と Validator を
 通します。正しい引用でも止まる件数と、同じ文書・同じ理由で実測でも止まった
 件数を示します。保留時の実際のモデル出力が正しかったかは判定できません。
+
+### 同じ候補応答による検査器の比較
+
+    uv run python experiments/ollama-mail-redaction-todo/guard_controls.py --reference
+    uv run python experiments/ollama-mail-redaction-todo/guard_controls.py
+
+推論なしで正解候補、空候補、1値の欠落、引用の先頭・末尾の欠落を比較します。
+基準版の検査器はローカルの Git 履歴から取得し、固定した SHA-256 と照合して
+実験プロセスだけで使います。履歴に対象コミットがなければ停止します。
+`intervention` は既知の64通で区切り・物品欄を別々に、または両方置換した対照です。
+
+    uv run python experiments/ollama-mail-redaction-todo/paired_guard.py --split transfer --output /path/to/regression
+    uv run python experiments/ollama-mail-redaction-todo/paired_guard.py --split notices --output /path/to/notices
+    uv run python experiments/ollama-mail-redaction-todo/paired_guard.py --replay --output /path/to/notices
+
+Muse の候補応答を1通につき1回取得し、基準版と候補版で同じ応答を検査します。
+双方が受理した場合は区間が同一であることを要求し、匿名化後の ToDo 推論を共有します。
+漏れが分かった文書は採点側で ToDo 推論を止めます。正解はモデルに渡しません。
+通常のバッチに正解による検査はありません。
+
+`notices` は別に固定した事務連絡16構成と用件6種の全組合せです。
+構成内の6通は同じ書式です。独立検収に使った後で修正を加えた場合、同じ集合は
+回帰用とし、次の独立検収には未使用の表現族を用意します。
+再生では原文に対応する引用を座標と種別から再構成し、受理・保留と各通の採点を
+照合します。形式不正や原文と対応しない引用は復元できず、保留理由だけを残します。
+全件、共通受理、新規受理、新規保留、双方保留、事務連絡の構成別に集計します。
+`quote_exact` は正解の値・種別と応答の一致で、最終投影の安全性とは別の指標です。
+
+    uv run python experiments/ollama-mail-redaction-todo/smoke_local.py --split notices --output /path/to/notices-cli
+    uv run python experiments/ollama-mail-redaction-todo/readback_guard.py --cli /path/to/notices-cli --paired /path/to/notices
+
+各構成から用件を順に変えて選んだ16通と文脈予算超過1通を既存 CLI で処理します。
+復旧試験後に別プロセスで索引を開き、検索から各公開投影を取得し、比較実験の
+座標で再現した投影と照合します。ToDo 完了記録がその投影に結び付いているかも
+確認します。人工入力を再利用しており、独立検収の標本数に加算しません。

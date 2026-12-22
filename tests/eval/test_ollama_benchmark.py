@@ -90,6 +90,23 @@ def test_transfer_family_is_fixed_disjoint_and_balanced(bench):
         assert not {x.text for x in transfer}.intersection(x.text for x in bench.dataset(split))
 
 
+def test_notice_inputs_and_task_balance_are_fixed_without_scoring(bench):
+    from notice_cases import LAYOUTS, REQUESTS
+
+    cases = bench.dataset("notices")
+    assert len(LAYOUTS) == 16 and len(REQUESTS) == 6
+    assert len(cases) == len({c.text for c in cases}) == 96
+    assert [c.todo for c in cases] == [t for _, t in REQUESTS] * len(LAYOUTS)
+    assert sum(not any(s.role == Role.PRIVATE for s in c.gold) for c in cases) == 24
+    assert sum(
+        any(c.text[s.start:s.end] == c.text[t.start:t.end]
+            for s in c.gold if s.role == Role.PRIVATE for t in c.gold if t.role == Role.DATE)
+        for c in cases
+    ) == 24
+    for split in ("dev", "independent", "transfer"):
+        assert not {c.text for c in cases}.intersection(x.text for x in bench.dataset(split))
+
+
 def test_paired_denominators_exclude_different_rejections(bench):
     from compare_raw import paired
 
@@ -151,3 +168,28 @@ def test_perfect_quote_control_is_offline_and_count_only(bench, monkeypatch):
     assert report["muse_same_hold"] == 1 and report["gemma_same_hold"] == 0
     assert "人工名" not in str(report)
     bench.OllamaBackend.generate.assert_not_called()
+
+
+@pytest.mark.parametrize(("split", "size", "private", "documents"), [
+    ("dev", 32, 40, 25), ("independent", 192, 313, 172), ("transfer", 64, 72, 48),
+])
+def test_known_correct_and_corrupted_quotes_offline(bench, split, size, private, documents):
+    from guard_controls import controls, local_mail
+
+    result = controls(local_mail, bench.dataset(split))
+    assert result["correct"] == {"accepted": size}
+    for trial in ("omit", "remove_first", "remove_last", "empty"):
+        assert sum(result[trial].values()) == (documents if trial == "empty" else private)
+        assert result[trial]["accepted"] == 0
+
+
+def test_guard_control_checks_the_projection_after_quote_resolution(bench):
+    from guard_controls import adjudicate
+
+    from yomotsusaka.redactor import Span
+
+    # Simulate a locator that selected just one of two equal occurrences.
+    clock = f"{11:02d}:{15:02d}"
+    guard = Mock()
+    guard._resolve.return_value = [Span(0, len(clock), EntityKind.ID_NUMBER)]
+    assert adjudicate(guard, f"{clock} / {clock}", "") == (None, "validator")
